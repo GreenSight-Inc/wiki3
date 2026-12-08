@@ -13,8 +13,13 @@
     <!-- -> `py-1` on a phone: with the date gone the bar holds one line of small type, and 8px above and
             below it made a strip nearly as tall as the crumbs themselves -->
     <!-- -> Chrome, so in the interface's language and direction, as the header below it is -->
+    <!-- -> Put away entirely as the article is scrolled, and brought back for keyboard focus arriving
+            in it -- see `composables/collapsingChrome.js` -->
     <div
+      ref="breadcrumbBar"
       class="page-breadcrumbs py-1 px-4 sm:py-2 flex flex-wrap"
+      :class="{ 'chrome-collapsible': isChromeActive, 'is-collapsed': isChromeCollapsed }"
+      @focusin="expandChrome"
       :lang="commonStore.locale"
       :dir="siteStore.localeDir(commonStore.locale)"
       v-if="!editorStore.isActive && !pageStore.notFound">
@@ -55,9 +60,17 @@
         </div>
       </div>
     </div>
+    <!-- -> Shrunk rather than put away like the bars above it: it is what says which page this is.
+            How far is the tier's, in `_page-chrome.scss`. Same state, same file -->
     <page-header
       v-if="!pageStore.notFound"
-      :class="{ 'is-aligned': headerBounds !== null }"
+      :class="{
+        'is-aligned': headerBounds !== null,
+        'is-collapsible': isChromeActive,
+        'is-compact': isChromeActive && isChromeCollapsed
+      }"
+      :data-chrome-tier="chromeTier"
+      @focusin="expandChrome"
       :style="
         headerBounds !== null
           ? {
@@ -69,7 +82,7 @@
     <!-- -> `min-h-0` so the columns inside can be shorter than their content and scroll -->
     <div
       class="page-container flex min-h-0 flex-nowrap items-stretch"
-      :class="{ 'page-container--toc-left': tocColumnIsLeft }"
+      :class="{ 'page-container--edge-left': articleEdgeIsLeft }"
       style="flex: 1 1 100%">
       <!--
         `flex flex-col min-h-0`: the strip below is fixed to the top of this column and the scrolling
@@ -79,7 +92,7 @@
       -->
       <div
         class="min-w-0 flex-1 flex flex-col min-h-0"
-        :style="siteStore.theme.tocPosition === `left` ? `order: 2;` : `order: 1;`">
+        :style="tocSide === `left` ? `order: 2;` : `order: 1;`">
         <!--
           Article / Talk / Links, above the content and only where there is somewhere else to go: the
           talk page needs the built-in comments provider on a page that takes comments, for a reader
@@ -432,7 +445,8 @@
         In the page's own language and direction, labels included: on a page the interface speaks the
         page's locale (see `App.vue`), so the headings, the tags and the captions beside them are all
         written in it. Which side of the article the column sits on, and where the panel slides in from,
-        is the layout's business and is set in physical terms, so neither moves with it.
+        is the layout's business and is set in physical terms, so neither moves with `dir` -- only with
+        the theme's own swap for a right-to-left locale (`invertPositionsForRtl`), which `tocSide` answers.
       -->
       <div
         class="page-sidebar"
@@ -440,7 +454,7 @@
         :lang="pageStore.locale"
         :dir="siteStore.localeDir(pageStore.locale)"
         :class="{ 'is-open': tocPanelIsOpen }"
-        :style="siteStore.theme.tocPosition === `left` ? `order: 1;` : `order: 2;`"
+        :style="tocSide === `left` ? `order: 1;` : `order: 2;`"
         @click="onSidebarClick">
         <!--
           A blog's front page gets its own column. It has none of what the three sections below offer
@@ -655,7 +669,7 @@
         </template>
       </div>
       <!-- -> Every action on it acts on a page: there is none here to edit, share, rate or delete -->
-      <page-actions-col v-if="!pageStore.notFound" />
+      <page-actions-col v-if="!pageStore.notFound" :side="railSide" />
     </div>
     <!--
       What opens that panel, in the bottom-right corner -- the corner `MainLayout` gives to scroll-to-top,
@@ -700,10 +714,16 @@ import { useI18n } from 'vue-i18n'
 import { useDark } from '@/composables/dark'
 import { dialog } from '@/composables/dialog'
 import { confirmDiscardUnsaved, useEditorBuffer } from '@/composables/editorBuffer'
+import {
+  exposeChromeHeight,
+  trackChromeScroll,
+  useCollapsingChrome
+} from '@/composables/collapsingChrome'
 import { useMeta } from '@/composables/meta'
 import { useMinWidth } from '@/composables/screen'
 import { usePageScripts } from '@/composables/pageScripts'
 import { notify } from '@/composables/notify'
+import { templateErrorMessage } from '@/helpers/pageTemplates'
 import { withViewTransition } from '@/composables/viewTransition'
 import { loading } from '@/composables/loading'
 import { pageProgress } from '@/composables/pageProgress'
@@ -959,6 +979,12 @@ const annotator = ref(null)
 const isAtLeast750 = useMinWidth(750)
 const tocIsPanel = computed(() => !isAtLeast750.value)
 
+/*
+  The side of the article the contents column is on, for the page's locale -- the one the column is
+  written in. The theme's `tocPosition`, unless the theme swaps it for a right-to-left locale.
+*/
+const tocSide = computed(() => siteStore.tocSide(pageStore.locale))
+
 /** Whether the contents panel is on screen. Never true while the contents are a column. */
 const tocPanelIsOpen = computed(() => tocIsPanel.value && showSidebar.value && state.tocPanelOpen)
 
@@ -969,16 +995,25 @@ const tocPanelIsOpen = computed(() => tocIsPanel.value && showSidebar.value && s
 const showTocPanelBtn = computed(() => tocIsPanel.value && showSidebar.value && !state.tocPanelOpen)
 
 /*
-  Whether the contents are a column to the LEFT of the article, which is what moves the article
-  column's edge (`.page-article-col`) over to that side: the edge is drawn against the contents, and
-  with the contents on the left the right-hand side of the article is the actions rail.
+  The side of the page the actions rail is on (`PageActionsCol`): the far end from where the interface's
+  text starts, so the right read left to right and the left read right to left. It is chrome, so it is
+  the INTERFACE's direction that decides, as it is for the breadcrumbs and the header.
 
-  Only while there is such a column. With nothing to show in it, or below 750px where it is a panel
-  over the article instead, what is on the left is the nav sidebar or the window, and the edge stays on
-  the right against the rail.
+  Always the right while an editor is open: every editor's bar steps into the rail as brickwork at its
+  right-hand end (`css/_bricks.scss`), and lays out its own insert rail and preview on that understanding.
 */
-const tocColumnIsLeft = computed(
-  () => showSidebar.value && !tocIsPanel.value && siteStore.theme.tocPosition === 'left'
+const railSide = computed(() =>
+  !editorStore.isActive && siteStore.localeDir(commonStore.locale) === 'rtl' ? 'left' : 'right'
+)
+
+/*
+  Whether the article column's edge (`.page-article-col`) is down its LEFT side. The edge is drawn
+  against the contents while they are a column beside the article, and against the actions rail
+  otherwise -- with nothing to show in the contents, or below 750px where they are a panel over the
+  article instead, it is the rail that closes the article's far side.
+*/
+const articleEdgeIsLeft = computed(() =>
+  showSidebar.value && !tocIsPanel.value ? tocSide.value === 'left' : railSide.value === 'left'
 )
 
 /*
@@ -994,7 +1029,7 @@ const tocJoinsArticleEdge = computed(() => {
     return false
   }
   const isRtl = siteStore.localeDir(pageStore.locale) === 'rtl'
-  return siteStore.theme.tocPosition === 'left' ? isRtl : !isRtl
+  return tocSide.value === 'left' ? isRtl : !isRtl
 })
 
 /**
@@ -1056,7 +1091,16 @@ const showSidebar = computed(() => {
     // -> Nor of one nobody stays on: a redirection has no headings to list and is gone in a moment
     !isRedirect.value &&
     // -> A blog keeps the column but fills it with its own thing, and only where it asked for one
-    (!isBlog.value || blogWantsSidebar.value)
+    (!isBlog.value || blogWantsSidebar.value) &&
+    // -> And only with something to put in it: an empty strip beside a short page takes room from
+    //    the article, and below 750px it was a corner button opening a scrim with no panel on it
+    (isBlog.value ||
+      isFeedbackBoard.value ||
+      activeView.value === 'talk' ||
+      showToc.value ||
+      showTags.value ||
+      showRatings.value ||
+      showLastEditedBy.value)
   )
 })
 
@@ -1144,9 +1188,6 @@ watch(
   },
   { flush: 'post' }
 )
-
-// -> The one change that moves the body without resizing it: the contents column changing sides
-watch(tocColumnIsLeft, () => nextTick(measureHeaderBounds))
 
 onBeforeUnmount(() => headerBoundsObserver?.disconnect())
 
@@ -1345,6 +1386,40 @@ const activeView = computed(() => {
   }
   return 'article'
 })
+
+/*
+  -> The one change that moves the body without resizing it: the contents column changing sides.
+  Down here rather than beside the header measurement it serves because a watch reads its source at
+  once, and `articleEdgeIsLeft` goes through `showSidebar` to the section switches and `activeView`,
+  none of which exist until just above.
+*/
+watch(articleEdgeIsLeft, () => nextTick(measureHeaderBounds))
+
+/*
+  -> Collapsing chrome
+  The breadcrumbs and the page header giving way to the article as it is scrolled, along with the
+  layout's site header below desktop width -- `composables/collapsingChrome.js` has the why, the how,
+  and what goes at which size. Driven by the article column, which is what scrolls. Not in the editor,
+  which has a toolbar of its own to keep in view and no article column for this to follow.
+
+  Back out on every page and every switch of view: what was scrolled to is gone, and the reader arriving
+  at the top of something new should see what it is and where it sits.
+*/
+const {
+  tier: chromeTier,
+  isCollapsed: isChromeCollapsed,
+  expand: expandChrome
+} = useCollapsingChrome()
+const isChromeActive = computed(() => !editorStore.isActive)
+const breadcrumbBar = ref(null)
+
+trackChromeScroll(() => pageScroller.value?.$el)
+exposeChromeHeight(() => breadcrumbBar.value)
+
+watch(
+  () => [route.path, activeView.value, editorStore.isActive],
+  () => expandChrome()
+)
 
 /*
   An idea's discussion, drawn under its article: the Talk tab's conditions, with the idea in place of
@@ -1679,24 +1754,7 @@ watch(
 
     // -> Enter Create Mode?
     if (newValue.startsWith('/_create')) {
-      if (!route.params.editor) {
-        notify({
-          type: 'negative',
-          message: 'No editor specified!'
-        })
-        return router.replace('/')
-      }
-      loading.show()
-      const pageCreateArgs = { editor: route.params.editor, fromNavigate: true }
-      if (route.query.path) {
-        pageCreateArgs.path = route.query.path
-      }
-      if (route.query.locale) {
-        pageCreateArgs.locale = route.query.locale
-      }
-      await pageStore.pageCreate(pageCreateArgs)
-      loading.hide()
-      return
+      return openCreateRoute()
     }
 
     /*
@@ -2150,6 +2208,71 @@ function onSidebarClick(ev) {
 /** Asks for the page's password. Opened on arrival, and again from the lock screen's own button. */
 function promptUnlock() {
   dialog({ component: PageUnlockDialog })
+}
+
+/**
+ * Opens the editor that a `/_create` URL asks for.
+ *
+ * `/_create/<editor>` starts a blank page in that editor. `?path`, `?locale` and `?title` fill those
+ * in, and `?template` starts the page from another one instead -- by id or by path, see
+ * `pageStore.pageFromTemplate` -- in which case the editor comes from the template and may be left
+ * out of the URL.
+ *
+ * A link naming a path that already has a page opens that page instead, which is what makes a
+ * create link something an outside tool can hand out once per item: the second visit finds what
+ * the first one saved.
+ *
+ * Every parameter is read only as a single string. A repeated one is an array, which no caller means
+ * and none of these could use.
+ */
+async function openCreateRoute() {
+  const query = (key) => (typeof route.query[key] === 'string' ? route.query[key] : undefined)
+  const editor = route.params.editor
+  const template = query('template')
+  const args = {
+    path: query('path'),
+    /*
+      Settled here rather than left to `pageCreate`, which falls back on the locale of whatever page
+      the store holds: the existing page and the template are looked up in the locale the new page
+      will be saved in, so the three cannot disagree. A link followed from a page keeps that page's
+      locale, as a New Page button does; one opened cold has no page in the store, whose locale is
+      then only its initial value, so it means the site's primary.
+    */
+    locale: query('locale') || (pageStore.id ? pageStore.locale : siteStore.locales.primary),
+    title: query('title')
+  }
+  if (!editor && !template) {
+    notify({
+      type: 'negative',
+      message: 'No editor specified!'
+    })
+    return router.replace('/')
+  }
+  loading.show()
+  try {
+    if (args.path) {
+      const existing = await pageStore.pageExistsAt(args.path, args.locale)
+      if (existing) {
+        notify({ type: 'info', message: t('editor.pageAlreadyExists') })
+        return router.replace(`${siteStore.localeUrlPrefix(existing.locale)}/${existing.path}`)
+      }
+    }
+    if (template) {
+      await pageStore.pageFromTemplate({ template, editor, ...args, fromNavigate: true })
+    } else {
+      await pageStore.pageCreate({ editor, ...args, fromNavigate: true })
+    }
+  } catch (err) {
+    editorStore.closeEditor()
+    notify({
+      type: 'negative',
+      message: template ? t('editor.template.failed') : t('editor.openFailed'),
+      caption: templateErrorMessage(err, t, editor)
+    })
+    router.replace('/')
+  } finally {
+    loading.hide()
+  }
 }
 
 /**

@@ -60,11 +60,8 @@
               :options="matchOptions"
               :aria-label="t('tags.matchMode')"
               toggle-color="primary"
-              color="white"
-              text-color="black"
-              push
-              no-caps
-              dense />
+              depth
+              no-caps />
             <!--
               How the list below is ordered, which is a different question from how the selection is
               combined -- hence a second group rather than more segments in the first. Alphabetical by
@@ -77,10 +74,7 @@
               :options="sortOptions"
               :aria-label="t('tags.sortTags')"
               toggle-color="primary"
-              color="white"
-              text-color="black"
-              push
-              dense />
+              depth />
             <w-btn
               push
               color="white"
@@ -159,7 +153,6 @@
           <div class="layout-tags-toolbar">
             <w-input
               class="layout-tags-within"
-              outlined
               dense
               clearable
               hide-bottom-space
@@ -178,7 +171,6 @@
             <w-select
               v-if="hasMultipleLocales"
               class="layout-tags-locale"
-              outlined
               dense
               options-dense
               hide-bottom-space
@@ -192,7 +184,6 @@
             <div class="layout-tags-orderby">
               <span class="text-caption whitespace-nowrap">{{ t('tags.orderBy') }}</span>
               <w-select
-                outlined
                 dense
                 options-dense
                 hide-bottom-space
@@ -212,10 +203,7 @@
                 :options="orderDirectionOptions"
                 :aria-label="t('tags.orderBy')"
                 toggle-color="primary"
-                color="white"
-                text-color="black"
-                push
-                dense />
+                depth />
             </div>
           </div>
 
@@ -904,13 +892,20 @@ $bar-gradient-dark: linear-gradient(to bottom, $bar-gradient-top-dark, $bar-bg-d
   }
 
   /*
-    The tag list scrolls on its own rather than growing the card: a wiki can carry several hundred
-    tags, and a sidebar as tall as all of them leaves the results beside it starting level with the
-    last one. `max-height` rather than a fixed one so a site with a dozen tags gets a short list.
+    The tag list fills the column down to the bottom of the card and scrolls inside it, rather than
+    growing the card: a wiki can carry several hundred tags, and a sidebar as tall as all of them
+    leaves the results beside it starting level with the last one.
+
+    The card is as tall as the window (WPageContainer grows it) or as the results, whichever is more,
+    and the column is stretched to it. A basis of `0px` is what keeps the list's own length out of
+    that: the column's height comes from its items' flex bases, so with `0px` the list adds nothing to
+    it and takes only the height left after the header and the AND/OR bar. It has to be a length, not
+    the `0%` that `flex: 1` sets: an auto-height column treats a percentage basis as `auto`, and that
+    is the full list again.
   */
   &-groups {
-    flex: 1 1 auto;
-    max-height: 60vh;
+    flex: 1 1 0px;
+    min-height: 0;
     overflow-y: auto;
     padding-bottom: 0.5rem;
   }
@@ -1505,9 +1500,10 @@ $bar-gradient-dark: linear-gradient(to bottom, $bar-gradient-top-dark, $bar-bg-d
       }
     }
 
-    /* -> A list that is now a drawer over the results rather than a column beside them, so it gets
-          less of the window than it does as a sidebar */
+    /* -> A drawer over the results rather than a column beside them. Nothing stretches it here, so
+          the zero basis above would collapse it to nothing: it is sized by its content, up to a cap */
     &-groups {
+      flex: 0 1 auto;
       max-height: 40vh;
     }
 

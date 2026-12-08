@@ -134,7 +134,7 @@ export interface NotificationCategory<E extends NotificationEventKind = Notifica
   priority: number                   // higher wins when one event reaches a user twice, §7.4
   visibleTo(actor: AccessActor): boolean      // shown in Profile → Notifications?
   recipients(event, ctx): AsyncIterable<string[]>  // candidate user IDs, in batches
-  accessCheck: string | null         // page permission each recipient must hold NOW
+  access: readonly string[] | null   // page permissions each recipient must hold NOW, all of them
   groupKey(event): string            // the coalescing key, §8.3
   variant(event): string             // which message: 'edited', 'moved', 'deleted', ...
   snapshot(event): Record<string, unknown>  // what the entry displays, §8.2
@@ -154,10 +154,10 @@ cannot get any of them wrong.
 | Key | Reacts to | Candidates | Must hold now | Default | Coalesces on | Origins |
 | --- | --------- | ---------- | ------------- | ------- | ------------ | ------- |
 | `watchedPage` | `page:edit`, `page:rename`, `page:delete` | the page's watchers | `read:pages` | in-app ✓ email ✓ | `watchedPage:<pageId>` | all |
-| `reviewRequested` | `submission:new`, `submission:update` | members of the reviewer groups of every enabled rule matching the page | none ([§4.3](#43-reviewers)) | ✓ ✓ | `review:<submissionId>` | user |
-| `watchedPageComment` | `comment:new` | the page's watchers | `read:comments` | ✓ ✓ | `watchedComment:<pageId>` | user |
-| `commentReply` | `comment:new` with a parent | the author of the parent comment, if it has an account | `read:comments` | ✓ ✓ | `reply:<parentId>` | user |
-| `mention` | `comment:new`, `comment:edit` | users whose handle is written in the comment (on an edit, only handles that were not there before) | `read:comments` | ✓ ✓ | `mention:<commentId>` | user |
+| `reviewRequested` | `submission:new`, `submission:update` | members of the reviewer groups of every enabled rule matching the page | `read:pages` ([§4.3](#43-reviewers)) | ✓ ✓ | `review:<submissionId>` | user |
+| `watchedPageComment` | `comment:new` | the page's watchers | `read:pages` + `read:comments` | ✓ ✓ | `watchedComment:<pageId>` | user |
+| `commentReply` | `comment:new` with a parent | the author of the parent comment, if it has an account | `read:pages` + `read:comments` | ✓ ✓ | `reply:<parentId>` | user |
+| `mention` | `comment:new`, `comment:edit` | users whose handle is written in the comment (on an edit, only handles that were not there before) | `read:pages` + `read:comments` | ✓ ✓ | `mention:<commentId>` | user |
 | `pageCreated` | `page:create` | users who opted in | `read:pages` | ✗ ✗ | `pageCreated:<pageId>` | user |
 | `pageDeleted` | `page:delete` | users who opted in | `read:pages`, against the page as it was | ✗ ✗ | `pageDeleted:<pageId>` | user |
 
@@ -181,8 +181,10 @@ administrator who wants these notifications is placed in a reviewer group like a
 can still see and answer the whole queue, as `getReviewableSubmissions` allows today. Only the
 notification is narrower.)
 
-No page permission is checked on top of that: the rule naming the group *is* the grant, and the
-notification says no more than the reviewer's own queue already shows. The submitter is excluded,
+The rule naming the group is the grant to *review*, not to be told of the page: the entry names the
+page, so it asks what the reviewer's queue asks — `read:pages` on it, and live or seen while it is not
+(`mayKnowOfPage`). A reviewer whose own group rules deny the page, or who may not see it unpublished,
+is not told; the queue would not list the suggestion to them either. The submitter is excluded,
 like any actor. A guest's suggestion notifies just as a signed-in user's does.
 
 `submission:update` is the author revising a suggestion that is still open (there is one per author
@@ -252,7 +254,7 @@ the categories that changed.
 ```ts
 WIKI.models.notifications.emit('page:edit', {
   siteId, actorId, pageId,
-  snapshot: { title, path, locale, tags, publishState, ... },
+  snapshot: { title, path, locale, tags, isLive, ... },
   variant: 'edited'
 })
 ```
@@ -354,6 +356,14 @@ What it answers is what `checkAccess` would answer, from the same rows.
 
 Access is checked **when the fan-out runs**, not when the event happened: someone whose access was
 removed in between is not told.
+
+A page that was **not live** when the event was written is told only to whoever may see it while it
+is not — `write:pages` or `manage:pages` on it, as everywhere a reader is shown a page
+(`helpers/publishing.ts`) — on top of the category's own permission. Without that, a watcher who may
+only read would learn the new title and path of a page taken back to draft, from the very edit that
+took it back. Liveness is the exception to checking at fan-out time: `emit` reads it from the page
+row in the same INSERT, as `isLive` on the snapshot, because a deletion's row is gone by the time the
+worker runs and a comment's caller does not have the page's publish window to hand.
 
 ### 7.3 Candidates, in batches
 
@@ -530,7 +540,9 @@ unread entries marked, each entry's text produced **in the browser** from
 language the interface is drawn in. Each entry links to its target:
 
 - a page, or the page's Talk tab with the comment anchored;
-- `/_inbox/review/:submissionId` for a review;
+- `/_inbox/review/:submissionId?pageId=…` for a review. Approving or declining deletes the
+  suggestion, so once it has been decided the review screen opens `/i/<pageId>` instead of the
+  queue. The email links the same way;
 - for a deleted page, the snapshot's path, which leads to the page-not-found screen and its restore
   offer where the reader may restore.
 
@@ -858,7 +870,7 @@ Worked example: telling the people who look after storage that a git sync failed
 
 1. **`notifications/categories/storageSyncFailed.ts`**: `scope: 'site'`, `origins: ['user',
    'import', 'bulk']` (the event comes from a scheduled job, which counts as whatever origin it ran
-   under, and all are fine here), defaults in-app ✓ email ✓, `accessCheck: null`,
+   under, and all are fine here), defaults in-app ✓ email ✓, `access: null`,
    `visibleTo: (actor) => actor.permissions.includes('manage:storage')`,
    `recipients`: users in a group whose `permissions` contain `manage:storage`, and
    `groupKey: storageSyncFailed:<targetId>`, so a target failing every five minutes is one entry

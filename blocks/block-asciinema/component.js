@@ -29,14 +29,15 @@ export class BlockAsciinemaElement extends LitElement {
    */
   static definition = {
     block: 'asciinema',
+    version: '1.0.0',
     name: 'Terminal Recording',
     description: 'Plays an asciinema recording — a .cast file — in a terminal player.',
     icon: 'run-command',
     props: [
       {
         name: 'src',
-        type: 'string',
-        url: true,
+        type: 'file',
+        accept: '.cast',
         label: 'Recording URL',
         hint: 'Path or URL of the .cast file to play.',
         required: true

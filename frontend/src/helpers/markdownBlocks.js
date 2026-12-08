@@ -1,4 +1,10 @@
-import { blockAttributes, blockFence, inlineMarkdownValue, snippetText } from '@/helpers/blocks'
+import {
+  blockAttributes,
+  blockFence,
+  inlineMarkdownValue,
+  snippetAttributes,
+  snippetText
+} from '@/helpers/blocks'
 import { FENCE, isOutsideFences, linesOutsideFences } from '@/helpers/markdownFences'
 
 /**
@@ -141,6 +147,50 @@ export function findBlockRegions(text) {
   return regions.sort((a, b) => a.start - b.start)
 }
 
+/**
+ * The block whose body a line sits in, for the editor to write what it inserts there in the form that
+ * block reads -- an image dropped into a gallery is an address on a line, not an image.
+ *
+ * The innermost component open at that line, by the same stack `findBlockRegions` keeps, so a block
+ * nested in a gallery is not taken for the gallery. `block` is null when that component is not a
+ * block. The opening and closing lines are not the body. `fenced` says the line is inside a fenced
+ * code block -- which, with a block open around it, is a fence in that block's body, the form in which
+ * a block is handed its body exactly as written.
+ *
+ * @param {string} text The page source.
+ * @param {number} line 1-based.
+ * @returns {{ block: string|null, fenced: boolean } | null} Null outside every block's body.
+ */
+export function blockBodyAt(text, line) {
+  const lines = text.split('\n')
+  const open = []
+
+  for (const index of linesOutsideFences(lines)) {
+    if (index >= line - 1) {
+      break
+    }
+    const component = COMPONENT_OPENING.exec(lines[index])
+    if (component) {
+      open.push({ block: OPENING.exec(lines[index])?.[2] ?? null, fence: component[1] })
+      continue
+    }
+    const closing = CLOSING.exec(lines[index])
+    if (closing && open.length > 0 && closing[1].length >= open.at(-1).fence.length) {
+      open.pop()
+    }
+  }
+  if (open.length < 1) {
+    return null
+  }
+  const fenced = !isOutsideFences(lines, line - 1)
+  // -> A line of its own that closes the component is its edge, not its body
+  const closing = CLOSING.exec(lines[line - 1] ?? '')
+  if (!fenced && closing && closing[1].length >= open.at(-1).fence.length) {
+    return null
+  }
+  return { block: open.at(-1).block, fenced }
+}
+
 /** A block's opening line up to the end of its name, which may be partly typed or not typed at all. */
 const OPENING_NAME = /^(:{2,})block-([a-z0-9-]*)/
 
@@ -224,8 +274,9 @@ function inlineNameContext(source, column) {
  * A whole new block as a Monaco snippet: what picking a block from the name list writes, when the line
  * holds nothing else yet.
  *
- * The same markup as `blockMarkdown` with somewhere to type. Each REQUIRED prop is written with an empty
- * value and a tab stop in it — the block cannot draw without them — while the rest are left for the
+ * The same markup as `blockMarkdown` with somewhere to type. Each REQUIRED prop is written with a tab
+ * stop in it — the block cannot draw without them — and every prop the site's administrator set or
+ * locked as the picker would write it (`snippetAttributes`), while the rest are left for the
  * parameter list, which is where the caret ends up: inside the braces after them, or at the end of the
  * name where there are none. The fence is whichever is longer of the one typed and the one the block
  * needs, since an author who typed three colons did so to fit it inside something.
@@ -242,16 +293,10 @@ function inlineNameContext(source, column) {
 export function blockSnippet(definition, context) {
   if (context.inline) {
     const value = snippetText(inlineMarkdownValue(definition.template ?? ''))
-    const attributes = (definition.props ?? [])
-      .filter((prop) => prop.required)
-      .map((prop, index) => `${prop.name}="$${index + 2}"`)
-      .join(' ')
+    const attributes = snippetAttributes(definition, 2).join(' ')
     return `:block-${definition.block}[\${1:${value}}]${attributes ? `{${attributes}}` : ''}$0`
   }
-  const attributes = (definition.props ?? [])
-    .filter((prop) => prop.required)
-    .map((prop, index) => `${prop.name}="$${index + 1}"`)
-    .join(' ')
+  const attributes = snippetAttributes(definition, 1).join(' ')
   const needed = blockFence(definition)
   const fence = context.fence.length > needed.length ? context.fence : needed
   const body = definition.template ? `\n${snippetText(definition.template)}` : ''

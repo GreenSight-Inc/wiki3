@@ -25,7 +25,6 @@
       <w-item-section>
         <w-input
           v-model="state.config.name"
-          outlined
           dense
           hide-bottom-space
           :aria-label="t(`profile.displayName`)"
@@ -42,19 +41,12 @@
       <w-item-section>
         <w-input
           v-model="state.config.email"
-          outlined
           dense
           :aria-label="t(`profile.email`)"
           readonly />
       </w-item-section>
     </w-item>
     <w-separator inset spaced="sm" />
-    <!--
-      The handle, which is NOT gated on `canEdit` like the name and the fields under it. No identity
-      provider owns a wiki mention handle, so a wiki that keeps its names in step with a directory has
-      no reason to stop anybody choosing one -- and with profile editing off this would otherwise be
-      the one field nobody could ever fill in.
-    -->
     <w-item>
       <blueprint-icon icon="rename" />
       <w-item-section>
@@ -64,12 +56,13 @@
       <w-item-section>
         <w-input
           v-model="state.config.handle"
-          outlined
           dense
           hide-bottom-space
           prefix="@"
           maxlength="32"
-          :aria-label="t(`profile.handle`)" />
+          :rules="[(val) => isValidHandle(val) || t('profile.handleInvalid')]"
+          :aria-label="t(`profile.handle`)"
+          :readonly="!canEdit" />
       </w-item-section>
     </w-item>
     <w-separator inset spaced="sm" />
@@ -82,7 +75,6 @@
       <w-item-section>
         <w-input
           v-model="state.config.location"
-          outlined
           dense
           hide-bottom-space
           :aria-label="t(`profile.location`)"
@@ -99,7 +91,6 @@
       <w-item-section>
         <w-input
           v-model="state.config.jobTitle"
-          outlined
           dense
           hide-bottom-space
           :aria-label="t(`profile.jobTitle`)"
@@ -116,7 +107,6 @@
       <w-item-section>
         <w-input
           v-model="state.config.pronouns"
-          outlined
           dense
           hide-bottom-space
           :aria-label="t(`profile.pronouns`)"
@@ -138,7 +128,6 @@
         -->
         <w-select
           v-model="state.config.timezone"
-          outlined
           :options="timezones"
           dense
           options-dense
@@ -156,7 +145,6 @@
       <w-item-section>
         <w-select
           v-model="state.config.dateFormat"
-          outlined
           emit-value
           map-options
           dense
@@ -175,8 +163,7 @@
       <w-item-section side>
         <w-btn-toggle
           v-model="state.config.timeFormat"
-          push
-          glossy
+          depth
           no-caps
           toggle-color="primary"
           :options="timeFormats"
@@ -193,8 +180,7 @@
       <w-item-section side>
         <w-btn-toggle
           v-model="state.config.appearance"
-          push
-          glossy
+          depth
           no-caps
           toggle-color="primary"
           :options="appearances"
@@ -211,7 +197,6 @@
       <w-item-section>
         <w-select
           v-model="state.config.locale"
-          outlined
           emit-value
           map-options
           dense
@@ -222,6 +207,21 @@
       </w-item-section>
     </w-item>
     <div class="w-section-header mt-6">{{ t('profile.accessibility') }}</div>
+    <!-- -> A desktop's choice only: on a phone or a tablet the chrome always gives way, since there it is
+            a third of the screen -- see `composables/collapsingChrome.js` -->
+    <w-item tag="label">
+      <blueprint-icon icon="navigation-toolbar-top" />
+      <w-item-section>
+        <w-item-label>{{ t(`profile.collapseHeaderOnScroll`) }}</w-item-label>
+        <w-item-label caption>{{ t(`profile.collapseHeaderOnScrollHint`) }}</w-item-label>
+      </w-item-section>
+      <w-item-section avatar>
+        <w-toggle
+          v-model="state.config.collapseHeaderOnScroll"
+          :aria-label="t(`profile.collapseHeaderOnScroll`)" />
+      </w-item-section>
+    </w-item>
+    <w-separator inset spaced="sm" />
     <w-item>
       <blueprint-icon icon="visualy-impaired" />
       <w-item-section>
@@ -231,12 +231,28 @@
       <w-item-section side>
         <w-btn-toggle
           v-model="state.config.cvd"
-          push
-          glossy
+          depth
           no-caps
           toggle-color="primary"
           :options="cvdChoices"
           :aria-label="t(`profile.cvd`)" />
+      </w-item-section>
+    </w-item>
+    <w-separator inset spaced="sm" />
+    <w-item>
+      <blueprint-icon icon="typography" />
+      <w-item-section>
+        <w-item-label>{{ t(`profile.contentTextSize`) }}</w-item-label>
+        <w-item-label caption>{{ t(`profile.contentTextSizeHint`) }}</w-item-label>
+      </w-item-section>
+      <w-item-section side>
+        <w-btn-toggle
+          v-model="state.config.contentTextSize"
+          depth
+          no-caps
+          toggle-color="primary"
+          :options="contentTextSizes"
+          :aria-label="t(`profile.contentTextSize`)" />
       </w-item-section>
     </w-item>
     <w-separator inset spaced="sm" />
@@ -251,32 +267,30 @@
       </w-item-section>
     </w-item>
     <w-separator inset spaced="sm" />
+    <!-- -> Shown on and locked while the site's theme underlines links for every reader: the stored
+         preference is left as it is, and is what applies again once the site turns it off -->
     <w-item tag="label">
       <blueprint-icon icon="underline" />
       <w-item-section>
         <w-item-label>{{ t(`profile.underlineLinks`) }}</w-item-label>
-        <w-item-label caption>{{ t(`profile.underlineLinksHint`) }}</w-item-label>
+        <w-item-label caption>{{
+          t(
+            siteStore.theme.underlineLinks
+              ? `profile.underlineLinksSiteHint`
+              : `profile.underlineLinksHint`
+          )
+        }}</w-item-label>
       </w-item-section>
       <w-item-section avatar>
-        <w-toggle v-model="state.config.underlineLinks" :aria-label="t(`profile.underlineLinks`)" />
-      </w-item-section>
-    </w-item>
-    <w-separator inset spaced="sm" />
-    <w-item>
-      <blueprint-icon icon="typography" />
-      <w-item-section>
-        <w-item-label>{{ t(`profile.contentTextSize`) }}</w-item-label>
-        <w-item-label caption>{{ t(`profile.contentTextSizeHint`) }}</w-item-label>
-      </w-item-section>
-      <w-item-section side>
-        <w-btn-toggle
-          v-model="state.config.contentTextSize"
-          push
-          glossy
-          no-caps
-          toggle-color="primary"
-          :options="contentTextSizes"
-          :aria-label="t(`profile.contentTextSize`)" />
+        <w-toggle
+          v-if="siteStore.theme.underlineLinks"
+          :model-value="true"
+          disable
+          :aria-label="t(`profile.underlineLinks`)" />
+        <w-toggle
+          v-else
+          v-model="state.config.underlineLinks"
+          :aria-label="t(`profile.underlineLinks`)" />
       </w-item-section>
     </w-item>
     <!-- -> Always: the preferences and accessibility settings below are savable whether or not the
@@ -300,6 +314,7 @@ import { useMeta } from '@/composables/meta'
 import { notify } from '@/composables/notify'
 
 import { apiErrorMessage } from '@/helpers/apiError'
+import { isValidHandle } from '@/helpers/handles'
 import { loading } from '@/composables/loading'
 import { computed, onMounted, reactive } from 'vue'
 
@@ -341,6 +356,7 @@ const state = reactive({
     cvd: 'none',
     reduceMotion: false,
     underlineLinks: false,
+    collapseHeaderOnScroll: false,
     contentTextSize: 'default'
   },
   loading: 0
@@ -434,10 +450,20 @@ function applyProfile(profile) {
   state.config.cvd = profile.cvd || 'none'
   state.config.reduceMotion = profile.reduceMotion ?? false
   state.config.underlineLinks = profile.underlineLinks ?? false
+  state.config.collapseHeaderOnScroll = profile.collapseHeaderOnScroll ?? false
   state.config.contentTextSize = profile.contentTextSize || 'default'
 }
 
 async function save() {
+  // -> Said here in the reader's language, rather than left to the server, which quotes its pattern
+  if (canEdit.value && !isValidHandle(state.config.handle)) {
+    notify({
+      type: 'negative',
+      message: t('profile.saveFailed'),
+      caption: t('profile.handleInvalid')
+    })
+    return
+  }
   loading.show({
     message: t('profile.saving')
   })
@@ -453,12 +479,12 @@ async function save() {
         ...(canEdit.value
           ? {
               name: state.config.name,
+              handle: state.config.handle.trim(),
               location: state.config.location,
               jobTitle: state.config.jobTitle,
               pronouns: state.config.pronouns
             }
           : {}),
-        handle: state.config.handle.trim(),
         locale: state.config.locale,
         timezone: state.config.timezone,
         dateFormat: state.config.dateFormat,
@@ -467,6 +493,7 @@ async function save() {
         cvd: state.config.cvd,
         reduceMotion: state.config.reduceMotion,
         underlineLinks: state.config.underlineLinks,
+        collapseHeaderOnScroll: state.config.collapseHeaderOnScroll,
         contentTextSize: state.config.contentTextSize
       }
     }).json()
@@ -488,6 +515,7 @@ async function save() {
       cvd: state.config.cvd,
       reduceMotion: state.config.reduceMotion,
       underlineLinks: state.config.underlineLinks,
+      collapseHeaderOnScroll: state.config.collapseHeaderOnScroll,
       contentTextSize: state.config.contentTextSize
     })
     notify({

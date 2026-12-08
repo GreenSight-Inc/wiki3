@@ -18,7 +18,7 @@ export const signOffRequested: NotificationCategory = {
   defaults: { inApp: true, email: true },
   priority: 32,
   recipients: approversOf,
-  access: 'read:pages',
+  access: ['read:pages'],
   groupKey: (event) => `signOff:${event.data.page!.id}`,
   entry: (event) => ({
     variant: event.data.variant,

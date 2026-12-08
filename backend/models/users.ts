@@ -11,11 +11,23 @@ import {
   users as usersTable,
   userKeys
 } from '../db/schema.ts'
-import { and, count, desc, eq, ilike, inArray, isNotNull, notExists, or, sql } from 'drizzle-orm'
+import {
+  and,
+  count,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  ne,
+  notExists,
+  or,
+  sql
+} from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { flatten, uniq } from 'es-toolkit/array'
 import { detectImageMime, resizeImageToSquareJpeg } from '../helpers/images.ts'
-import { buildTotpUri, generateTotpSecret, verifyTotpCode } from '../helpers/totp.ts'
+import { buildTotpUri, generateTotpSecret, matchTotpStep } from '../helpers/totp.ts'
 import { CustomError } from '../helpers/common.ts'
 import { fetchPublic } from '../helpers/publicFetch.ts'
 import { HANDLE_PATTERN } from './comments.ts'
@@ -145,6 +157,11 @@ export interface UserProfile {
   reduceMotion: boolean
   /** Underline every link in page content, rather than only on hover. */
   underlineLinks: boolean
+  /**
+   * Collapse the chrome above a page as it is scrolled on a desktop-width window. Phones and tablets
+   * always do, regardless of what this says -- see `composables/collapsingChrome.js` in the frontend.
+   */
+  collapseHeaderOnScroll: boolean
   /** How large page content is set: `default`, `large` or `larger`. The interface around it is not. */
   contentTextSize: string
 }
@@ -185,6 +202,7 @@ export interface UserProfilePatch {
   cvd?: string
   reduceMotion?: boolean
   underlineLinks?: boolean
+  collapseHeaderOnScroll?: boolean
   contentTextSize?: string
 }
 
@@ -202,6 +220,7 @@ const profilePrefsKeys = [
   'cvd',
   'reduceMotion',
   'underlineLinks',
+  'collapseHeaderOnScroll',
   'contentTextSize'
 ] as const
 
@@ -243,6 +262,23 @@ function escapeLikePattern(value: string): string {
  */
 function strategyEnrollGroups(strategy: AuthStrategy): string[] {
   return uniq([WIKI.data.systemIds.usersGroupId, ...(strategy.autoEnrollGroups ?? [])])
+}
+
+/**
+ * Turn 2FA off and forget the secret under every strategy of a user's `auth`, in place — a
+ * half-finished setup (a secret never activated) included.
+ *
+ * @returns Whether 2FA had been active under any of them
+ */
+function clearTfa(auth: Record<string, any>): boolean {
+  let wasActive = false
+  for (const [strategyId, config] of Object.entries(auth)) {
+    if (config?.tfaIsActive || config?.tfaSecret) {
+      wasActive = wasActive || Boolean(config.tfaIsActive)
+      auth[strategyId] = { ...config, tfaIsActive: false, tfaSecret: '', tfaLastStep: null }
+    }
+  }
+  return wasActive
 }
 
 /**
@@ -449,6 +485,7 @@ class Users {
    *
    * @param filter Matched literally against name and email, case-insensitively
    * @param assignableToGroupId Keep only the users that may be assigned to this group
+   * @param excludeSystem Leave out system users (the guest account)
    * @returns The page of users plus the total number matching the filter
    */
   /**
@@ -501,11 +538,13 @@ class Users {
   async getUsers({
     filter = '',
     assignableToGroupId = '',
+    excludeSystem = false,
     page = 1,
     limit = 20
   }: {
     filter?: string
     assignableToGroupId?: string
+    excludeSystem?: boolean
     page?: number
     limit?: number
   } = {}): Promise<UserPage> {
@@ -514,10 +553,13 @@ class Users {
       const pattern = `%${escapeLikePattern(filter)}%`
       conditions.push(or(ilike(usersTable.name, pattern), ilike(usersTable.email, pattern))!)
     }
-    if (assignableToGroupId) {
-      // -> Members of the group have nothing left to assign, and system users (the guest account)
-      //    have a fixed membership that `POST /groups/:id/users/:id` refuses to change
+    // -> System users (the guest account) have a fixed membership that `POST /groups/:id/users/:id`
+    //    refuses to change, and are nobody a picker could hand anything to
+    if (excludeSystem || assignableToGroupId) {
       conditions.push(eq(usersTable.isSystem, false))
+    }
+    if (assignableToGroupId) {
+      // -> Members of the group have nothing left to assign
       conditions.push(
         notExists(
           WIKI.db
@@ -707,6 +749,7 @@ class Users {
           cvd: 'none',
           reduceMotion: false,
           underlineLinks: false,
+          collapseHeaderOnScroll: false,
           contentTextSize: 'default'
         }
       })
@@ -811,6 +854,7 @@ class Users {
       cvd: prefs.cvd ?? 'none',
       reduceMotion: prefs.reduceMotion ?? false,
       underlineLinks: prefs.underlineLinks ?? false,
+      collapseHeaderOnScroll: prefs.collapseHeaderOnScroll ?? false,
       contentTextSize: prefs.contentTextSize ?? 'default'
     }
   }
@@ -1274,6 +1318,91 @@ class Users {
   }
 
   /**
+   * Put an account back in the hands of whoever is given the new password, as the management CLI's
+   * `reset-password` does: the one way back in for an administrator who has lost every other.
+   *
+   * Everything that could stand between that password and a signed-in session is taken away in the
+   * same write, since a recovery that leaves any of it behind is not one:
+   *
+   * - the local password is replaced, and must be changed at the next login;
+   * - password login is turned back on (`restrictLogin`), or the password would be refused;
+   * - two-factor authentication is turned off under EVERY strategy, secret and all, since a lost
+   *   authenticator is the usual reason for being here. A group or strategy that requires 2FA makes
+   *   the user enrol again on the way in, which is the point;
+   * - every passkey is removed — a device that may be in somebody else's hands is a way in too.
+   *
+   * Then every session is ended. Not the user's personal access tokens, which are the caller's
+   * decision (`personalTokens.removeAllForUser`).
+   *
+   * Unlike `disableTfa`, nothing here asks whether 2FA is enforced: the caller has already decided,
+   * from outside the wiki's own permission model, that this account is to be let back in.
+   *
+   * @returns What was taken away, or null if the user does not exist
+   */
+  async recoverAccount({
+    id,
+    newPassword
+  }: {
+    id: string
+    newPassword: string
+  }): Promise<{ tfaDisabled: boolean; passkeysRemoved: number } | null> {
+    const user = await this.getById(id)
+    if (!user) {
+      return null
+    }
+
+    const localStrategyId = WIKI.data.systemIds.localAuthId
+    const auth = (user.auth ?? {}) as Record<string, any>
+    const tfaDisabled = clearTfa(auth)
+    auth[localStrategyId] = {
+      tfaRequired: false,
+      ...auth[localStrategyId],
+      password: await bcrypt.hash(newPassword, 12),
+      mustChangePwd: true,
+      restrictLogin: false,
+      tfaIsActive: false,
+      tfaSecret: ''
+    }
+    const passkeysRemoved = (((user.passkeys ?? {}) as Record<string, any>).authenticators ?? [])
+      .length
+
+    await WIKI.db
+      .update(usersTable)
+      .set({ auth, passkeys: { authenticators: [] }, updatedAt: sql`now()` })
+      .where(eq(usersTable.id, id))
+    await WIKI.models.sessions.clearSessionsFromUser(id)
+    return { tfaDisabled, passkeysRemoved }
+  }
+
+  /**
+   * An administrator's reset of a user's two-factor authentication: the secret is forgotten under
+   * EVERY strategy, so the authenticator the user enrolled no longer works anywhere.
+   *
+   * Unlike `disableTfa`, nothing here asks whether 2FA is enforced — that is the point. Where a
+   * group, the strategy or the account itself requires 2FA, the next login asks the user to enrol
+   * again with a new QR code; where nothing does, the account simply signs in without it.
+   *
+   * Sessions are left alone: a reset is about the next login, not about who is signed in now.
+   *
+   * @returns Whether 2FA had been active under any strategy, or null if the user does not exist
+   */
+  async resetTfa(id: string): Promise<{ tfaDisabled: boolean } | null> {
+    const user = await this.getById(id)
+    if (!user) {
+      return null
+    }
+
+    const auth = (user.auth ?? {}) as Record<string, any>
+    const tfaDisabled = clearTfa(auth)
+    await WIKI.db
+      .update(usersTable)
+      .set({ auth, updatedAt: sql`now()` })
+      .where(eq(usersTable.id, id))
+    WIKI.models.flags.authDebug(`User ${id} <${user.email}> had 2FA reset by an administrator`)
+    return { tfaDisabled }
+  }
+
+  /**
    * The authentication providers linked to a user, as its own profile page shows them.
    *
    * Reshaped from the stored `auth` blob the same way `getUserDetail()` does it, but reporting only
@@ -1467,7 +1596,9 @@ class Users {
     user.auth[strategyId] = {
       ...user.auth[strategyId],
       tfaSecret: secret,
-      tfaIsActive: false
+      tfaIsActive: false,
+      // -> Steps used up against the old secret say nothing about the new one
+      tfaLastStep: null
     }
     await WIKI.db
       .update(usersTable)
@@ -1525,7 +1656,7 @@ class Users {
       throw new Error('ERR_TFA_ENFORCED')
     }
 
-    auth[strategyId] = { ...auth[strategyId], tfaIsActive: false, tfaSecret: '' }
+    auth[strategyId] = { ...auth[strategyId], tfaIsActive: false, tfaSecret: '', tfaLastStep: null }
     await WIKI.db
       .update(usersTable)
       .set({ auth, updatedAt: sql`now()` })
@@ -1534,11 +1665,51 @@ class Users {
   }
 
   /**
-   * Whether a security code matches the 2FA secret stored for a user under one strategy.
+   * Check a security code against the 2FA secret stored for a user under one strategy, and use it up.
+   *
+   * A code is accepted once (RFC 6238 §5.2). The time step it matched is recorded as `tfaLastStep`,
+   * and that step and every one before it are refused from then on — otherwise a code seen over a
+   * shoulder or on a shared screen would open a second login for as long as the drift window kept it
+   * valid. The check and the record are one conditional update, so two logins racing with the same
+   * code cannot both get through; the secret is part of the condition too, so a code checked against
+   * a secret that a restarted setup has just replaced does not count.
+   *
+   * `user.auth` is updated in place as well, because callers go on to save the whole blob
+   * (`enableTfa()`) and would otherwise write the step back out.
+   *
+   * @returns False for a wrong code and for one already used — the two are not told apart to the
+   *          caller, who refuses both the same way
    */
-  verifyTfaCode(user: any, strategyId: string, securityCode: string): boolean {
+  async acceptTfaCode(user: any, strategyId: string, securityCode: string): Promise<boolean> {
     const secret = ((user.auth ?? {}) as Record<string, any>)[strategyId]?.tfaSecret
-    return Boolean(secret) && verifyTotpCode(secret, securityCode)
+    const step = secret ? matchTotpStep(secret, securityCode) : null
+    if (step === null) {
+      return false
+    }
+
+    const result = await WIKI.db
+      .update(usersTable)
+      .set({
+        auth: sql`${usersTable.auth} || jsonb_build_object(${strategyId}::text, (${usersTable.auth} -> ${strategyId}::text) || jsonb_build_object('tfaLastStep', ${step}::bigint))`,
+        updatedAt: sql`now()`
+      })
+      .where(
+        and(
+          eq(usersTable.id, user.id),
+          sql`${usersTable.auth} -> ${strategyId}::text ->> 'tfaSecret' = ${secret}`,
+          // -> Absent until a code is first accepted, and null once a new secret replaces the old
+          sql`coalesce((${usersTable.auth} -> ${strategyId}::text ->> 'tfaLastStep')::bigint, -1) < ${step}::bigint`
+        )
+      )
+    if ((result.rowCount ?? 0) < 1) {
+      WIKI.models.flags.authDebug(
+        `User ${user.id} <${user.email}> submitted a 2FA code that was already used`
+      )
+      return false
+    }
+
+    user.auth[strategyId] = { ...user.auth[strategyId], tfaLastStep: step }
+    return true
   }
 
   /**
@@ -1547,15 +1718,80 @@ class Users {
    * Group assignments cascade, but sessions and keys do not — they are login artifacts, so they are
    * cleared here rather than blocking the delete. References from authored content (pages, assets)
    * have no cascade either and will make this throw, which is deliberate: the delete is refused
-   * rather than silently orphaning content.
+   * rather than silently orphaning content. One transaction, so a refused delete leaves the sessions
+   * and keys where they were instead of signing the user out for nothing.
    *
    * @returns Whether a user was deleted
    */
   async deleteUser(id: string): Promise<boolean> {
-    await WIKI.db.delete(userKeys).where(eq(userKeys.userId, id))
-    await WIKI.db.delete(sessionsTable).where(eq(sessionsTable.userId, id))
-    const result = await WIKI.db.delete(usersTable).where(eq(usersTable.id, id))
-    return (result.rowCount ?? 0) > 0
+    return WIKI.db.transaction(async (tx) => {
+      await tx.delete(userKeys).where(eq(userKeys.userId, id))
+      await tx.delete(sessionsTable).where(eq(sessionsTable.userId, id))
+      const result = await tx.delete(usersTable).where(eq(usersTable.id, id))
+      return (result.rowCount ?? 0) > 0
+    })
+  }
+
+  /**
+   * Delete every account that nothing on the wiki is bound to.
+   *
+   * "Bound" is what refuses {@link deleteUser}: a page, an asset or an edit submission referencing the
+   * account without a cascade. Rather than restate that list, each candidate is simply deleted and a
+   * foreign key refusal skips it, so the two can never disagree. Comment authors are kept as well,
+   * although their comments would survive with no author: losing who wrote a discussion is not what
+   * a clean-up of unused accounts is for.
+   *
+   * Never touched: system accounts (the guest), anybody in a group holding `manage:system` — the root
+   * administrators group among them, so it can never be emptied by this — and `exceptUserId`, the
+   * account asking.
+   *
+   * @param exceptUserId The account the request acts as, or null when it acts as nobody
+   * @returns How many accounts were deleted
+   */
+  async deleteUnboundUsers(exceptUserId: string | null): Promise<number> {
+    const systemGroupIds = await WIKI.models.groups.systemGroupIds()
+    const rows = await WIKI.db
+      .select({ id: usersTable.id })
+      .from(usersTable)
+      .where(
+        and(
+          eq(usersTable.isSystem, false),
+          exceptUserId ? ne(usersTable.id, exceptUserId) : undefined,
+          systemGroupIds.length > 0
+            ? notExists(
+                WIKI.db
+                  .select({ userId: userGroups.userId })
+                  .from(userGroups)
+                  .where(
+                    and(
+                      eq(userGroups.userId, usersTable.id),
+                      inArray(userGroups.groupId, systemGroupIds)
+                    )
+                  )
+              )
+            : undefined,
+          notExists(
+            WIKI.db
+              .select({ id: commentsTable.id })
+              .from(commentsTable)
+              .where(eq(commentsTable.authorId, usersTable.id))
+          )
+        )
+      )
+    let deleted = 0
+    for (const row of rows) {
+      try {
+        if (await this.deleteUser(row.id)) {
+          deleted++
+        }
+      } catch (err: any) {
+        // -> Bound to content through a reference with no cascade: exactly what keeps it
+        if (err.cause?.code !== '23503' && err.code !== '23503') {
+          throw err
+        }
+      }
+    }
+    return deleted
   }
 
   /**
@@ -1669,6 +1905,7 @@ class Users {
           cvd: 'none',
           reduceMotion: false,
           underlineLinks: false,
+          collapseHeaderOnScroll: false,
           contentTextSize: 'default'
         }
       },
@@ -1689,6 +1926,7 @@ class Users {
           cvd: 'none',
           reduceMotion: false,
           underlineLinks: false,
+          collapseHeaderOnScroll: false,
           contentTextSize: 'default'
         }
       }
@@ -1915,6 +2153,8 @@ class Users {
       .set({ auth, ...(metaChanged ? { meta: user.meta } : {}), updatedAt: sql`now()` })
       .where(eq(usersTable.id, user.id))
 
+    await this.applyProviderHandle(user, profile, strategy)
+
     // -> After the account exists and before `afterLoginChecks`, which reads the memberships back out
     //    to resolve this session's permissions and its redirect
     await this.applyProviderGroups(user.id, profile, strategy, req)
@@ -1930,6 +2170,54 @@ class Users {
       { ip, siteId },
       { skipTFA: true, skipChangePwd: true },
       req
+    )
+  }
+
+  /**
+   * Write the handle the provider reported over the account's own, when the module mapped one.
+   *
+   * Never fails the login. A handle is unique across the wiki and held to `HANDLE_PATTERN`, and a
+   * provider is not bound by either — its usernames may carry dots or an `@`, and somebody here may
+   * already have picked the same one. Either way the account keeps the handle it has, and the reason
+   * goes to the auth debug log, where an administrator chasing a missing handle will look.
+   */
+  private async applyProviderHandle(
+    user: { id: string; handle: string | null },
+    profile: ProviderProfile,
+    strategy: AuthStrategy
+  ): Promise<void> {
+    if (typeof profile.handle !== 'string') {
+      return
+    }
+    const trimmed = profile.handle.trim()
+    if (trimmed.length > 0 && !HANDLE_PATTERN.test(trimmed)) {
+      WIKI.models.flags.authDebug(
+        `Handle "${trimmed}" from strategy ${strategy.id} is not a valid handle, so user ${user.id} keeps "${user.handle ?? ''}"`
+      )
+      return
+    }
+    const handle = trimmed.length > 0 ? trimmed : null
+    if (handle === user.handle) {
+      return
+    }
+    try {
+      await WIKI.db
+        .update(usersTable)
+        .set({ handle, updatedAt: sql`now()` })
+        .where(eq(usersTable.id, user.id))
+    } catch (err: any) {
+      const cause = err.cause ?? err
+      if (cause.code === '23505' && cause.constraint === 'users_handle_idx') {
+        WIKI.models.flags.authDebug(
+          `Handle "${handle}" from strategy ${strategy.id} is already held by another account, so user ${user.id} keeps "${user.handle ?? ''}"`
+        )
+        return
+      }
+      throw err
+    }
+    user.handle = handle
+    WIKI.models.flags.authDebug(
+      `Updated handle of user ${user.id} to "${handle ?? ''}" from strategy ${strategy.id}`
     )
   }
 
@@ -2189,7 +2477,7 @@ class Users {
     if (strategyId !== expectedStrategyId) {
       throw new Error('ERR_INVALID_STRATEGY')
     }
-    if (!this.verifyTfaCode(user, strategyId, securityCode)) {
+    if (!(await this.acceptTfaCode(user, strategyId, securityCode))) {
       await countTfaFailure(continuationToken)
       WIKI.models.flags.authDebug(`User ${user.id} <${user.email}> submitted an incorrect 2FA code`)
       throw new Error('ERR_TFA_INCORRECT_TOKEN')
@@ -2280,7 +2568,7 @@ class Users {
     if (strategyId !== expectedStrategyId) {
       throw new Error('ERR_INVALID_STRATEGY')
     }
-    if (!this.verifyTfaCode(user, strategyId, securityCode)) {
+    if (!(await this.acceptTfaCode(user, strategyId, securityCode))) {
       await countTfaFailure(continuationToken)
       throw new Error('ERR_TFA_INCORRECT_TOKEN')
     }
@@ -2847,6 +3135,7 @@ class Users {
       cvd: user.prefs?.cvd,
       reduceMotion: user.prefs?.reduceMotion,
       underlineLinks: user.prefs?.underlineLinks,
+      collapseHeaderOnScroll: user.prefs?.collapseHeaderOnScroll,
       contentTextSize: user.prefs?.contentTextSize
     }
     req.session.permissions = uniq(flatten(user.groups?.map((g: any) => g.permissions)))

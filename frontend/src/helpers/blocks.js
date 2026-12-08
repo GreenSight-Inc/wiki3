@@ -13,6 +13,8 @@
  * around them differs.
  */
 
+import { isValidPathSegment, normalizePagePath } from '@/helpers/pagePaths'
+
 /**
  * A value as MDC has to write it: quoted, with any quote of its own turned into an apostrophe.
  *
@@ -48,24 +50,71 @@ export function blockAttributes(block, values = {}, quote = mdcQuoteValue) {
  * The props worth writing out, by name: anything given a value that is not already the block's own
  * default. A block reading its default from its own code does not need to be told it in every page.
  *
+ * A prop the site's administrator locked is written with the locked value whatever `values` says, so
+ * that every path that writes a block -- inserting one, editing one, a toolbar shortcut -- agrees with
+ * what the server will force onto it anyway (`sanitizeRender`).
+ *
  * The values as they are, for a caller that keeps attributes as an object rather than as markup --
  * the Visual editor's nodes.
  *
- * @param {{ props?: Array }} block A block as the API describes it.
+ * @param {{ props?: Array, config?: object }} block A block as the API describes it.
  * @param {Record<string, unknown>} [values] What the author filled in, by prop name.
  * @returns {Record<string, unknown>} In the order the block declares its props.
  */
 export function writtenProps(block, values = {}) {
+  const given = { ...values, ...lockedValues(block) }
   return Object.fromEntries(
     (block.props ?? [])
       .filter((prop) => {
-        const value = values[prop.name]
+        const value = given[prop.name]
         if (value === undefined || value === null || value === '') {
           return false
         }
         return String(value) !== String(prop.default ?? '')
       })
-      .map((prop) => [prop.name, values[prop.name]])
+      .map((prop) => [prop.name, given[prop.name]])
+  )
+}
+
+/**
+ * What a new block's form starts on, by prop name: what the site's administrator set for a prop, or
+ * else the block's own default -- so the form shows what the block would do if left alone, here.
+ *
+ * Also what `blockMarkdown` and `blockAsciidoc` write when given no values, which is how a block put
+ * in by a shortcut rather than the picker still arrives configured the way this site wants it.
+ *
+ * @param {{ props?: Array, config?: object }} block A block as the API describes it.
+ * @returns {Record<string, unknown>}
+ */
+export function initialValues(block) {
+  return Object.fromEntries(
+    (block.props ?? []).map((prop) => [prop.name, configuredValue(block, prop)])
+  )
+}
+
+/**
+ * What the site's administrator set for one prop, or the block's own default where they set nothing
+ * -- or set it empty, which is how a prop is locked to the value the block would take anyway.
+ */
+function configuredValue(block, prop) {
+  const value = block.config?.[prop.name]?.value
+  return value === undefined || value === '' ? (prop.default ?? '') : value
+}
+
+/**
+ * The props the site's administrator locked, with the value each is locked to.
+ *
+ * Child blocks have no row and so no settings, and neither does a definition an editor made up for a
+ * block the site does not list -- which is why `config` may be absent here.
+ *
+ * @param {{ props?: Array, config?: object }} block A block as the API describes it.
+ * @returns {Record<string, unknown>}
+ */
+export function lockedValues(block) {
+  return Object.fromEntries(
+    (block.props ?? [])
+      .filter((prop) => block.config?.[prop.name]?.locked)
+      .map((prop) => [prop.name, configuredValue(block, prop)])
   )
 }
 
@@ -90,13 +139,45 @@ export function snippetText(value) {
 }
 
 /**
+ * The attributes a block-name completion writes, as pieces of a Monaco snippet.
+ *
+ * Every prop the block insists on gets a tab stop, holding what the site's administrator set for it
+ * if they set anything; every other prop the site set, or locked, is written out as it is -- the same
+ * attributes the picker would have written for a block left alone. A locked prop is never a tab stop,
+ * since there is nothing to type into it.
+ *
+ * @param {{ props?: Array, config?: object }} block A block as the API describes it.
+ * @param {number} first The number of the first tab stop.
+ * @param {(value: unknown) => string} [quote] How to write one value -- see `blockAttributes`.
+ * @returns {string[]} One `name="value"` per attribute, in the order the block declares its props.
+ */
+export function snippetAttributes(block, first, quote = mdcQuoteValue) {
+  const preset = writtenProps(block, initialValues(block))
+  const locked = lockedValues(block)
+  let stop = first
+  return (block.props ?? []).flatMap((prop) => {
+    if (prop.required && !(prop.name in locked)) {
+      const n = stop++
+      const value = preset[prop.name]
+      // -> The quotes are the attribute's and the value goes between them, so only the inside of
+      //    what `quote` writes is a placeholder's default
+      return [
+        `${prop.name}="${value === undefined ? `$${n}` : `\${${n}:${snippetText(quote(value).slice(1, -1))}}`}"`
+      ]
+    }
+    return prop.name in preset ? [snippetText(`${prop.name}=${quote(preset[prop.name])}`)] : []
+  })
+}
+
+/**
  * A block, opening and closing lines included.
  *
  * @param {{ block: string, props?: Array, template?: string }} block A block as the API describes it.
- * @param {Record<string, unknown>} [values] What the author filled in, by prop name.
+ * @param {Record<string, unknown>} [values] What the author filled in, by prop name. Defaults to
+ *        what a new block starts on -- see `initialValues`.
  * @returns {string} The markup, opening and closing lines included.
  */
-export function blockMarkdown(block, values = {}) {
+export function blockMarkdown(block, values = initialValues(block)) {
   const attributes = blockAttributes(block, values).join(' ')
   const suffix = attributes ? `{${attributes}}` : ''
 
@@ -169,13 +250,14 @@ function asciidocTemplate(block, depth) {
  *
  * @param {{ block: string, props?: Array, template?: string, asciidocTemplate?: string }} block A
  *        block as the API describes it.
- * @param {Record<string, unknown>} [values] What the author filled in, by prop name.
+ * @param {Record<string, unknown>} [values] What the author filled in, by prop name. Defaults to
+ *        what a new block starts on -- see `initialValues`.
  * @param {number} [depth] How deeply this block is being inserted, which decides its delimiter. Zero
  *        at the top level, which is every insertion the editor makes -- a nested block comes from a
  *        parent's own template and carries the delimiter written into it.
  * @returns {string} The markup, attribute line and delimiters included.
  */
-export function blockAsciidoc(block, values = {}, depth = 0) {
+export function blockAsciidoc(block, values = initialValues(block), depth = 0) {
   const attributes = blockAttributes(block, values, asciidocQuoteValue)
 
   // -> An inline block is a macro, `block-color:[#ff6600, a="1"]`, the value its first positional
@@ -221,19 +303,131 @@ export function inlineAsciidocValue(value) {
 }
 
 /**
- * Whether every prop the block insists on has been given something.
+ * Whether every prop the block insists on has been given something, and every file address in the
+ * form is one a block could load.
  *
- * Asked by both the picker's Insert button and the parameters dialog's Apply: a required prop left
- * empty is a block that cannot draw anything.
+ * Asked by the picker's Insert button, the parameters dialog's Apply and the administrator's OK: a
+ * required prop left empty is a block that cannot draw anything, and so is a document at `docs/a b.pdf`.
  *
  * @param {{ props?: Array }} block A block as the API describes it.
  * @param {Record<string, unknown>} values What the author filled in, by prop name.
  * @returns {boolean}
  */
-export function blockPropsFilled(block, values) {
-  return (block.props ?? [])
-    .filter((prop) => prop.required)
-    .every((prop) => String(values[prop.name] ?? '').length > 0)
+export function blockPropsValid(block, values) {
+  return (block.props ?? []).every((prop) => {
+    const value = String(values[prop.name] ?? '')
+    if (prop.required && value.length < 1) {
+      return false
+    }
+    return propValueProblem(prop, value) === null
+  })
+}
+
+/** What `fileAddressProblem` answers, as the message that says it. */
+const FILE_ADDRESS_MESSAGES = {
+  chars: 'editor.blockPicker.fileAddress.chars',
+  escape: 'editor.blockPicker.fileAddress.escape',
+  path: 'editor.blockPicker.fileAddress.path',
+  relative: 'editor.blockPicker.fileAddress.relative',
+  url: 'editor.blockPicker.fileAddress.url'
+}
+
+/**
+ * What is wrong with a prop's value, as the locale key of the message that says so -- or null for
+ * nothing, an empty value included, which is `required`'s question.
+ *
+ * Only the kinds that address something are checked: a `file` prop's address
+ * (`fileAddressProblem`) and a `page` or `folder` prop's path (`isPagePathValue`). Asked by the form under each
+ * field, and by everything that decides whether the form may be applied.
+ *
+ * @param {{ type: string }} prop A prop as the API describes it.
+ * @param {unknown} value
+ * @returns {?string}
+ */
+export function propValueProblem(prop, value) {
+  if (prop.type === 'file') {
+    const problem = fileAddressProblem(value)
+    return problem ? FILE_ADDRESS_MESSAGES[problem] : null
+  }
+  if (prop.type === 'page') {
+    return isPagePathValue(value) ? null : 'editor.blockPicker.pagePath'
+  }
+  if (prop.type === 'folder') {
+    return isPagePathValue(value) ? null : 'editor.blockPicker.folderPath'
+  }
+  return null
+}
+
+/**
+ * Whether a `page` or `folder` prop's value is a path, or empty -- which for a folder is the site
+ * root.
+ *
+ * Asked of the path as it is LOOKED UP (`normalizePagePath`: wrapping slashes dropped, lowercased,
+ * spaces as hyphens), since that is what the block does with it -- so `/Guides/Setup` passes and
+ * `guides/../setup`, `guides//setup` or a whole URL do not. An underscore is let through: a page
+ * written before underscores became hyphens keeps its own, and is still a page to include. The backend
+ * asks the same of an administrator's default (`isPagePath` in `backend/models/blocks.ts`).
+ */
+function isPagePathValue(value) {
+  if (String(value ?? '') === '') {
+    return true
+  }
+  const path = normalizePagePath(String(value))
+  return (
+    path.length > 0 &&
+    path.split('/').every((segment) => isValidPathSegment(segment.replaceAll('_', '-')))
+  )
+}
+
+/** What an address may not carry unescaped: whitespace, control characters, and `<>"`{}|\^`. */
+const FILE_ADDRESS_FORBIDDEN = /[\s\p{Cc}<>"`{}|\\^]/u
+
+/**
+ * What is wrong with the value of a `file` prop, or null for nothing -- an empty one included, which
+ * is `required`'s question rather than this one's.
+ *
+ * Two shapes are an address a block can load: a path from the site root (`/_files/docs/a.pdf`, what
+ * the File Manager button writes), or an `http(s)` URL with a host. A path relative to the page is
+ * refused rather than resolved: nothing rewrites a block prop the way the renderer rewrites an image
+ * in markdown, so `docs/a.pdf` would load from beside whichever URL the page happened to be read at.
+ * So is a protocol-relative `//host/a.pdf`, which is a web address written without saying which one.
+ *
+ * Non-ASCII letters are fine -- a wiki file name may be in any script, and a browser encodes them on
+ * the way out. A space is not: it has to be written `%20`, and a `%` has to start an escape.
+ *
+ * The backend asks the same thing of an administrator's default (`isFileAddress` in
+ * `backend/models/blocks.ts`); the two are separate workspaces, so a change here is a change there.
+ *
+ * @param {unknown} value
+ * @returns {'chars'|'escape'|'path'|'relative'|'url'|null} The `editor.blockPicker.fileAddress.*`
+ *          message that says what is wrong.
+ */
+export function fileAddressProblem(value) {
+  const text = String(value ?? '')
+  if (text === '') {
+    return null
+  }
+  if (FILE_ADDRESS_FORBIDDEN.test(text)) {
+    return 'chars'
+  }
+  if (/%(?![0-9a-f]{2})/i.test(text)) {
+    return 'escape'
+  }
+  if (text.startsWith('//')) {
+    return 'url'
+  }
+  if (text.startsWith('/')) {
+    // -> An empty segment is `//` mid-path, or a trailing slash: a folder, not a file
+    const segments = text.split(/[?#]/)[0].slice(1).split('/')
+    return segments.some((segment) => segment === '' || segment === '.' || segment === '..')
+      ? 'path'
+      : null
+  }
+  const url = URL.parse(text)
+  if (!url) {
+    return /^[a-z][a-z\d+.-]*:/i.test(text) ? 'url' : 'relative'
+  }
+  return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname ? null : 'url'
 }
 
 /**

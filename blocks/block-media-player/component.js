@@ -11,14 +11,15 @@ export class BlockMediaPlayerElement extends LitElement {
    */
   static definition = {
     block: 'media-player',
+    version: '1.0.0',
     name: 'Media Player',
     description: 'Plays an audio or video file inline.',
     icon: 'video-playlist',
     props: [
       {
         name: 'src',
-        type: 'string',
-        url: true,
+        type: 'file',
+        accept: 'audio/*,video/*',
         label: 'Source URL',
         hint: 'Path or URL of the audio or video file to play.',
         required: true

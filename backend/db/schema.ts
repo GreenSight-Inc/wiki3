@@ -678,7 +678,8 @@ export const icons = pgTable(
 
 // IMPORT SESSIONS ---------------------
 /**
- * One run of **Administration → Utilities → Import from Wiki.js 2.x**, from the moment the operator
+ * One run of **Administration → Utilities → Import from Wiki.js 2.x** (or **Import from Confluence**,
+ * **Import from DokuWiki** or **Import from XWiki**), from the moment the operator
  * presses Start until the package has been walked.
  *
  * A row rather than memory, for two reasons that both come from the import living in a browser tab:
@@ -705,7 +706,12 @@ export const importSessions = pgTable(
      * with no natural key to match on. See `dev/specs/wkbackup.md` §4.
      */
     namespace: uuid().notNull(),
-    /** `manifest.source.kind`. Only `wikijs2` is implemented. */
+    /**
+     * `wikijs2` (`manifest.source.kind` of a `.wkbackup`), `confluence` for a Confluence backup the
+     * browser reads itself — whose streams `models/importConfluence.ts` writes — `dokuwiki` for a
+     * DokuWiki data directory read the same way, written by `models/importDokuwiki.ts`, or `xwiki` for
+     * an XWiki XAR, written by `models/importXwiki.ts`.
+     */
     source: varchar({ length: 32 }).notNull(),
     /** `[{ sourceId, siteId }]` — each package site paired with the target site it lands in. */
     sites: jsonb().notNull().default([]),
@@ -722,6 +728,13 @@ export const importSessions = pgTable(
      * the alternative is a wiki nobody can edit visually again.
      */
     htmlConversion: varchar({ length: 16 }).notNull().default('markdown'),
+    /**
+     * The editor a DokuWiki import files its converted pages under: `visual` or `markdown`. Both
+     * store the same markdown and render it through the same pipeline, so it decides only which
+     * editor opens the page. Always `markdown` when `htmlConversion` is `html`, since the visual
+     * editor cannot hold raw HTML.
+     */
+    editor: varchar({ length: 16 }).notNull().default('visual'),
     state: importSessionStateEnum().notNull().default('open'),
     /** `{ <stream>: <records written> }`, which is what a resumed tab reads to find its place. */
     progress: jsonb().notNull().default({}),
@@ -770,6 +783,41 @@ export const importIdMap = pgTable(
     targetId: uuid().notNull()
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.entity, table.sourceId] })]
+)
+
+/**
+ * What an import's records refer to each other by, when that is not an id of this wiki.
+ *
+ * Written by **Import from Confluence** (`models/importConfluence.ts`), **Import from DokuWiki**
+ * (`models/importDokuwiki.ts`) and **Import from XWiki** (`models/importXwiki.ts`). A Confluence body names a page by its space and title, an attachment
+ * by its file name, a person by their account id, and its inline comments are anchored by a marker
+ * inside a page body that the comments stream never sees; a DokuWiki body names a page or a file by
+ * an id relative to its own namespace; an XWiki body names a document by a reference that may have to
+ * be tried as several documents in turn. `importIdMap` cannot hold any of that: its target is a row id here, and these answers are a path, a
+ * display name, a described passage.
+ *
+ * The browser uploads the whole index before the first page, since a link points forward as often as
+ * back and every path is known before anything is written. Then each batch of pages reads only the
+ * keys its own bodies mention, in one query per kind.
+ *
+ * Rows go with the session, as `importIdMap`'s do.
+ */
+export const importRefs = pgTable(
+  'importRefs',
+  {
+    sessionId: uuid()
+      .notNull()
+      .references(() => importSessions.id, { onDelete: 'cascade' }),
+    /**
+     * Confluence: `page`, `pageId`, `file`, `user`, `space` or `anchor` (`models/importConfluence.ts`).
+     * DokuWiki: `page`, `namespace`, `file` or `interwiki` (`models/importDokuwiki.ts`).
+     * XWiki: `page`, `space`, `file` or `user` (`models/importXwiki.ts`).
+     */
+    kind: varchar({ length: 32 }).notNull(),
+    key: text().notNull(),
+    value: jsonb().notNull()
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.kind, table.key] })]
 )
 
 // JOB HISTORY -------------------------
@@ -1215,6 +1263,16 @@ export const pages = pgTable(
      */
     isEditLocked: boolean().notNull().default(false),
     /**
+     * Whether the page is a template: offered by the New Page menu's From Template dialog, and the only
+     * kind of page a `/_create?template=` link may start a page from. Set and cleared only by an author
+     * holding `manage:pages` on the page, with the page save; any other author's value is ignored
+     * (`models/pages.ts`).
+     *
+     * Not part of a version, like the edit lock: whether a page is offered as a template is about how
+     * the wiki uses it, not about what it says, so restoring an old version leaves it as it is.
+     */
+    isTemplate: boolean().notNull().default(false),
+    /**
      * How readers have rated the page, per scale: `{ thumbs?: { count, sum, up, down }, stars?: … }`.
      * A cache of the `pageRatings` rows, rewritten by every rating and withdrawal (`models/pageRatings.ts`)
      * so that a page view reads it off the row it already loads instead of aggregating per view.
@@ -1282,7 +1340,12 @@ export const pages = pgTable(
     //    read again whenever one changes (`models/feedback.ts`). A handful of rows out of every page
     index('pages_feedback_boards_idx')
       .on(table.siteId)
-      .where(sql`"editor" = 'feedback'`)
+      .where(sql`"editor" = 'feedback'`),
+    // -> The templates of a site and locale, which the From Template dialog lists: a few rows out of
+    //    every page
+    index('pages_templates_idx')
+      .on(table.siteId, table.locale)
+      .where(sql`"isTemplate"`)
   ]
 )
 
@@ -1888,6 +1951,10 @@ export const storageOutbox = pgTable(
     // -> Not a foreign key: a commit made after the account is gone still happened, and falls back to
     //    the target's default author
     actorId: uuid(),
+    // -> The changes one piece of work made together — a run of Check and Fix Content — which the
+    //    sync publishes as ONE commit rather than one per change. Null for an ordinary save. See
+    //    `storage.inBatch`
+    batchId: uuid(),
     createdAt: timestamp().notNull().defaultNow()
   },
   (table) => [
@@ -1985,7 +2052,14 @@ export const tree = pgTable(
     index('tree_navigationMode_idx').on(table.navigationMode),
     index('tree_navigationId_idx').on(table.navigationId),
     index('tree_tags_idx').using('gin', table.tags),
-    index('tree_siteId_idx').on(table.siteId)
+    index('tree_siteId_idx').on(table.siteId),
+    // -> One folder per path. Requests writing into a folder that does not exist yet each go to create
+    //    it, and a look before the insert cannot stop two of them both finding nothing: this is what
+    //    does, and what `createFolder` inserts against. The path goes in as a digest for the reason
+    //    above — a unique index has to be a btree, and the encoded path can outgrow one.
+    uniqueIndex('tree_folder_path_key')
+      .on(table.siteId, table.locale, sql`md5(${table.folderPath}::text)`, table.fileName)
+      .where(sql`${table.type} = 'folder'`)
   ]
 )
 

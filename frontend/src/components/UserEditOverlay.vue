@@ -93,7 +93,6 @@
                   </w-item-section>
                   <w-item-section>
                     <w-input
-                      outlined
                       v-model="state.user.name"
                       :disable="!canManage"
                       dense
@@ -113,7 +112,6 @@
                   </w-item-section>
                   <w-item-section>
                     <w-input
-                      outlined
                       v-model="state.user.email"
                       :disable="!canManage"
                       dense
@@ -129,13 +127,13 @@
                   </w-item-section>
                   <w-item-section>
                     <w-input
-                      outlined
                       v-model="state.user.handle"
                       :disable="!canManage"
                       dense
                       hide-bottom-space
                       prefix="@"
                       maxlength="32"
+                      :rules="[(val) => isValidHandle(val) || t('profile.handleInvalid')]"
                       :aria-label="t(`admin.users.handle`)" />
                   </w-item-section>
                 </w-item>
@@ -149,7 +147,6 @@
                     </w-item-section>
                     <w-item-section>
                       <w-input
-                        outlined
                         v-model="state.user.meta.location"
                         :disable="!canManage"
                         dense
@@ -165,7 +162,6 @@
                     </w-item-section>
                     <w-item-section>
                       <w-input
-                        outlined
                         v-model="state.user.meta.jobTitle"
                         :disable="!canManage"
                         dense
@@ -181,7 +177,6 @@
                     </w-item-section>
                     <w-item-section>
                       <w-input
-                        outlined
                         v-model="state.user.meta.pronouns"
                         :disable="!canManage"
                         dense
@@ -193,26 +188,6 @@
               <w-card class="shadow-1 pb-2 mt-4" v-if="state.user.meta">
                 <w-card-header>{{ t('admin.users.preferences') }}</w-card-header>
                 <w-item>
-                  <blueprint-icon icon="translation" />
-                  <w-item-section>
-                    <w-item-label>{{ t(`admin.users.language`) }}</w-item-label>
-                    <w-item-label caption>{{ t(`admin.users.languageHint`) }}</w-item-label>
-                  </w-item-section>
-                  <w-item-section>
-                    <w-select
-                      outlined
-                      v-model="state.user.prefs.locale"
-                      :disable="!canManage"
-                      :options="languages"
-                      emit-value
-                      map-options
-                      dense
-                      options-dense
-                      :aria-label="t(`admin.users.language`)" />
-                  </w-item-section>
-                </w-item>
-                <w-separator class="my-2" inset />
-                <w-item>
                   <blueprint-icon icon="timezone" />
                   <w-item-section>
                     <w-item-label>{{ t(`admin.users.timezone`) }}</w-item-label>
@@ -220,7 +195,6 @@
                   </w-item-section>
                   <w-item-section>
                     <w-select
-                      outlined
                       v-model="state.user.prefs.timezone"
                       :disable="!canManage"
                       :options="timezones"
@@ -242,7 +216,6 @@
                   </w-item-section>
                   <w-item-section>
                     <w-select
-                      outlined
                       v-model="state.user.prefs.dateFormat"
                       :disable="!canManage"
                       emit-value
@@ -270,8 +243,7 @@
                     <w-btn-toggle
                       v-model="state.user.prefs.timeFormat"
                       :disable="!canManage"
-                      push
-                      glossy
+                      depth
                       no-caps
                       toggle-color="primary"
                       :options="[
@@ -291,8 +263,7 @@
                     <w-btn-toggle
                       v-model="state.user.prefs.appearance"
                       :disable="!canManage"
-                      push
-                      glossy
+                      depth
                       no-caps
                       toggle-color="primary"
                       :options="[
@@ -300,6 +271,44 @@
                         { label: t('profile.appearanceLight'), value: 'light' },
                         { label: t('profile.appearanceDark'), value: 'dark' }
                       ]" />
+                  </w-item-section>
+                </w-item>
+                <w-separator class="my-2" inset />
+                <w-item>
+                  <blueprint-icon icon="translation" />
+                  <w-item-section>
+                    <w-item-label>{{ t(`admin.users.language`) }}</w-item-label>
+                    <w-item-label caption>{{ t(`admin.users.languageHint`) }}</w-item-label>
+                  </w-item-section>
+                  <w-item-section>
+                    <w-select
+                      v-model="state.user.prefs.locale"
+                      :disable="!canManage"
+                      :options="languages"
+                      emit-value
+                      map-options
+                      dense
+                      options-dense
+                      :aria-label="t(`admin.users.language`)" />
+                  </w-item-section>
+                </w-item>
+              </w-card>
+              <!-- -> The same `prefs` as the card above, split off as the Profile page splits them -->
+              <w-card class="shadow-1 pb-2 mt-4" v-if="state.user.meta">
+                <w-card-header>{{ t('profile.accessibility') }}</w-card-header>
+                <w-item tag="label">
+                  <blueprint-icon icon="navigation-toolbar-top" />
+                  <w-item-section>
+                    <w-item-label>{{ t(`profile.collapseHeaderOnScroll`) }}</w-item-label>
+                    <w-item-label caption>{{
+                      t(`profile.collapseHeaderOnScrollHint`)
+                    }}</w-item-label>
+                  </w-item-section>
+                  <w-item-section avatar>
+                    <w-toggle
+                      v-model="state.user.prefs.collapseHeaderOnScroll"
+                      :disable="!canManage"
+                      :aria-label="t(`profile.collapseHeaderOnScroll`)" />
                   </w-item-section>
                 </w-item>
                 <w-separator class="my-2" inset />
@@ -313,8 +322,7 @@
                     <w-btn-toggle
                       v-model="state.user.prefs.cvd"
                       :disable="!canManage"
-                      push
-                      glossy
+                      depth
                       no-caps
                       toggle-color="primary"
                       :options="[
@@ -322,6 +330,27 @@
                         { value: 'protanopia', label: t('profile.cvdProtanopia') },
                         { value: 'deuteranopia', label: t('profile.cvdDeuteranopia') },
                         { value: 'tritanopia', label: t('profile.cvdTritanopia') }
+                      ]" />
+                  </w-item-section>
+                </w-item>
+                <w-separator class="my-2" inset />
+                <w-item>
+                  <blueprint-icon icon="typography" />
+                  <w-item-section>
+                    <w-item-label>{{ t(`profile.contentTextSize`) }}</w-item-label>
+                    <w-item-label caption>{{ t(`profile.contentTextSizeHint`) }}</w-item-label>
+                  </w-item-section>
+                  <w-item-section class="flex-none">
+                    <w-btn-toggle
+                      v-model="state.user.prefs.contentTextSize"
+                      :disable="!canManage"
+                      depth
+                      no-caps
+                      toggle-color="primary"
+                      :options="[
+                        { value: 'default', label: t('profile.contentTextSizeDefault') },
+                        { value: 'large', label: t('profile.contentTextSizeLarge') },
+                        { value: 'larger', label: t('profile.contentTextSizeLarger') }
                       ]" />
                   </w-item-section>
                 </w-item>
@@ -351,28 +380,6 @@
                       v-model="state.user.prefs.underlineLinks"
                       :disable="!canManage"
                       :aria-label="t(`profile.underlineLinks`)" />
-                  </w-item-section>
-                </w-item>
-                <w-separator class="my-2" inset />
-                <w-item>
-                  <blueprint-icon icon="typography" />
-                  <w-item-section>
-                    <w-item-label>{{ t(`profile.contentTextSize`) }}</w-item-label>
-                    <w-item-label caption>{{ t(`profile.contentTextSizeHint`) }}</w-item-label>
-                  </w-item-section>
-                  <w-item-section class="flex-none">
-                    <w-btn-toggle
-                      v-model="state.user.prefs.contentTextSize"
-                      :disable="!canManage"
-                      push
-                      glossy
-                      no-caps
-                      toggle-color="primary"
-                      :options="[
-                        { value: 'default', label: t('profile.contentTextSizeDefault') },
-                        { value: 'large', label: t('profile.contentTextSizeLarge') },
-                        { value: 'larger', label: t('profile.contentTextSizeLarger') }
-                      ]" />
                   </w-item-section>
                 </w-item>
               </w-card>
@@ -424,7 +431,6 @@
                 <w-card-header>{{ t('admin.users.notes') }}</w-card-header>
                 <w-card-section class="pt-0">
                   <w-input
-                    outlined
                     v-model="state.user.meta.notes"
                     :disable="!canManage"
                     type="textarea"
@@ -643,7 +649,6 @@
                   <blueprint-icon icon="join" />
                   <w-item-section>
                     <w-select
-                      outlined
                       :options="assignableGroups"
                       v-model="state.groupToAdd"
                       map-options
@@ -829,7 +834,8 @@ import { useFlagsStore } from '@/stores/flags'
 import { useSiteStore } from '@/stores/site'
 import { useUserStore } from '@/stores/user'
 
-import { apiErrorMessage } from '@/helpers/apiError'
+import { apiErrorMessage, apiFailureMessage } from '@/helpers/apiError'
+import { isValidHandle } from '@/helpers/handles'
 
 import PersonalTokenList from './PersonalTokenList.vue'
 import UserChangePwdDialog from './UserChangePwdDialog.vue'
@@ -853,7 +859,7 @@ const route = useRoute()
 
 // I18N
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // DATA
 
@@ -1090,6 +1096,14 @@ function unassignGroup(id) {
 }
 
 async function save(patch, { silent, keepOpen } = { silent: false, keepOpen: false }) {
+  // -> Said here in the reader's language, rather than left to the server, which quotes its pattern
+  if (!patch && !isValidHandle(state.user.handle)) {
+    notify({
+      type: 'negative',
+      message: t('profile.handleInvalid')
+    })
+    return
+  }
   loading.show()
   if (!patch) {
     patch = {
@@ -1114,7 +1128,12 @@ async function save(patch, { silent, keepOpen } = { silent: false, keepOpen: fal
     }).json()
     if (!resp?.ok) {
       throw new Error(
-        t(`admin.users.${resp?.error}`, resp?.message || 'An unexpected error occured.')
+        apiFailureMessage(resp, {
+          t,
+          te,
+          prefix: 'admin.users',
+          fallback: 'An unexpected error occured.'
+        })
       )
     }
     if (!silent) {
@@ -1157,12 +1176,29 @@ function invalidateTFA() {
     cancel: true,
     persistent: true,
     okLabel: t('common.actions.confirm')
-  }).onOk(() => {
-    // TODO: invalidate user 2FA
-    notify({
-      type: 'positive',
-      message: t('admin.users.tfaInvalidateSuccess')
-    })
+  }).onOk(async () => {
+    loading.show()
+    try {
+      const resp = await API_CLIENT.delete(`users/${adminStore.overlayOpts.id}/tfa`).json()
+      if (!resp?.ok) {
+        throw new Error(resp?.message || 'An unexpected error occured.')
+      }
+      // -> Every strategy's secret is gone, the local one shown here included
+      localAuth.value = {
+        ...localAuth.value,
+        isTfaSetup: false
+      }
+      notify({
+        type: 'positive',
+        message: t('admin.users.tfaInvalidateSuccess')
+      })
+    } catch (err) {
+      notify({
+        type: 'negative',
+        message: apiErrorMessage(err, 'An unexpected error occured.')
+      })
+    }
+    loading.hide()
   })
 }
 

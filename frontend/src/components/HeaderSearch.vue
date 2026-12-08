@@ -192,7 +192,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { DEFAULT_PAGE_ICON } from '@/stores/page'
 import { useSiteStore } from '@/stores/site'
 
-import { orderBy } from 'es-toolkit/array'
 import { debounce } from 'es-toolkit/function'
 
 /** Characters typed before pages are suggested. One matches nearly every title on the wiki. */
@@ -200,6 +199,8 @@ const SUGGEST_MIN_LENGTH = 2
 const SUGGEST_LIMIT = 8
 /** Long enough that a word typed at speed is one request, short enough not to read as lag. */
 const SUGGEST_DEBOUNCE_MS = 150
+/** Tags offered in the empty panel. The rest are one click away in the tag browser. */
+const POPULAR_TAGS_LIMIT = 20
 
 // PROPS
 
@@ -283,14 +284,12 @@ const suggestionsAreShown = computed(() => {
   return searchPanelIsShown.value && !state.suggestionsDismissed && state.suggestions.length > 0
 })
 
+/** The most used tags, ties broken by name -- the same order as the tag browser's popularity sort. */
 const popularTags = computed(() => {
-  /*
-    FIXME: this sorts tags ASCENDING by usage, which is almost certainly not what was meant.
-    `['usageCount', 'desc']` was passed where lodash expects the list of KEYS to sort by, so it read
-    as "order by usageCount, then by a property named desc" -- both ascending. Carried across
-    unchanged, with the orders now written out, because fixing it is a behaviour change.
-  */
-  return orderBy(siteStore.tags, ['usageCount', 'desc'], ['asc', 'asc']).map((t) => t.tag)
+  return siteStore.tags
+    .toSorted((a, b) => b.usageCount - a.usageCount || a.tag.localeCompare(b.tag))
+    .slice(0, POPULAR_TAGS_LIMIT)
+    .map((t) => t.tag)
 })
 
 // WATCHERS
@@ -523,7 +522,21 @@ $searchpanel-header-gap: 0.15rem;
     height: 40px;
     padding: 0 8px 0 12px;
     border-radius: 9999px;
-    background-color: #212121;
+    /*
+      A shade of the header's own colour, which is the site's to choose: a fixed grey was right on the
+      default black bar and a slab of a foreign colour on any other.
+
+      Darker by 0.1 of OKLCH lightness -- except on a header too dark for that to show, which steps
+      LIGHTER instead, to at least 0.25. The default black bar gets the grey it always had (#212121 is
+      L 0.25), and a near-black navy gets a lighter navy rather than a well nobody can see.
+
+      The switch is a step made of `clamp()`: 1 below L 0.3, 0 above it (the ramp between is 1/1000 of
+      lightness wide), so one expression is either `l - 0.1` or `max(l + 0.1, 0.25)`. Relative colour
+      syntax rather than a precomputed token, so a site re-themed at runtime takes its shade with it.
+    */
+    background-color: oklch(
+      from var(--color-header) calc(l - 0.1 + clamp(0, (0.3 - l) * 1000, 1) * (max(0.25 - l, 0.1) + 0.1)) c h
+    );
     color: rgba(255, 255, 255, 0.85);
     transition:
       background-color 0.25s var(--ease-standard),
@@ -537,8 +550,8 @@ $searchpanel-header-gap: 0.15rem;
     grey is a slab of a foreign colour sitting on it, right for one theme and wrong for the rest. A
     translucent black darkens whatever it is given and reads as a well sunk into the row on any of them.
 
-    The inline form keeps its grey: it sits on the HEADER, which is black by default, and a translucent
-    black on black is no field at all.
+    The inline form takes a shade of the header's colour instead (see above): it sits on the HEADER,
+    which is black by default, and a translucent black on black is no field at all.
   */
   &-field--row {
     background-color: rgb(0 0 0 / 0.25);

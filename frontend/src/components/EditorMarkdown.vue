@@ -420,11 +420,12 @@ import { useTableCellNavigation } from '@/composables/tableCellNavigation'
 import { useTagCompletions } from '@/composables/tagCompletions'
 import { apiErrorMessage } from '@/helpers/apiError'
 import { assetPath } from '@/helpers/assets'
-import { blockMarkdown, isCanvasBlock } from '@/helpers/blocks'
+import { blockMarkdown, isCanvasBlock, lockedValues } from '@/helpers/blocks'
 import {
   blockAttributeContext,
   blockNameContext,
   blockOpeningLine,
+  blockBodyAt,
   blockSnippet,
   blockValues,
   findBlockContent,
@@ -803,9 +804,11 @@ async function uploadNoteImages(files) {
     try {
       const resp = await API_CLIENT.post(`sites/${siteStore.id}/notes/${props.noteKey}/images`, {
         headers: { 'content-type': file.type },
-        body: file
+        body: file,
+        // -> An upload takes as long as the reader's connection does, so nothing on this side gives up on it
+        timeout: false
       }).json()
-      markup.push(`![${file.name}](${resp.url})`)
+      markup.push({ name: file.name, url: resp.url, isImage: true })
     } catch (err) {
       notify({
         type: 'negative',
@@ -824,8 +827,9 @@ async function uploadNoteImages(files) {
   if (!range || markup.length < 1) {
     return
   }
-  // -> One per line, as files dropped onto a page are
-  editor.executeEdits('', [{ range, text: markup.join('\n'), forceMoveMarkers: true }])
+  editor.executeEdits('', [
+    { range, text: filesMarkup(markup, range.getStartPosition()), forceMoveMarkers: true }
+  ])
 }
 
 /**
@@ -835,8 +839,8 @@ async function uploadNoteImages(files) {
  * reasoning about that form lives, and a page the way the link picker writes one.
  *
  * An image goes in as one and anything else as a link -- a PDF picked from the file manager is a link
- * to a PDF, not a broken picture -- which is the same distinction `insertFilesAsAssets` draws for a
- * file that arrives by drop.
+ * to a PDF, not a broken picture -- and an image picked into a gallery as an address: `filesMarkup`,
+ * which a file that arrives by drop goes through too.
  */
 function insertAssetClb(opts) {
   // -> A pick the Image Properties dialog asked for is the dialog's, not the cursor's
@@ -846,8 +850,16 @@ function insertAssetClb(opts) {
   let content = ''
   switch (opts.type) {
     case 'asset': {
-      const isImage = opts.mimeType?.startsWith('image/')
-      content = `${isImage ? '!' : ''}[${opts.title}](${assetPath(opts.folderPath, opts.fileName)})`
+      content = filesMarkup(
+        [
+          {
+            name: opts.title,
+            url: assetPath(opts.folderPath, opts.fileName),
+            isImage: opts.mimeType?.startsWith('image/')
+          }
+        ],
+        editor.getPosition()
+      )
       break
     }
     case 'page': {
@@ -1172,11 +1184,12 @@ function editBlockContent(line, name) {
       /*
         What the block declared, which is the key the overlay resolves to an editor component. The
         block's own parameters go with it, since an editor may be configured by them -- where the
-        drawing is edited, say -- and only the editor knows which of them it cares about.
+        drawing is edited, say -- and only the editor knows which of them it cares about. A locked
+        one is the administrator's value, whatever the page says, as it will be once rendered.
       */
       editor: definition.contentEditor,
       block: definition,
-      params: blockValues(found, definition),
+      params: { ...blockValues(found, definition), ...lockedValues(definition) },
       source: content.source,
       lang: content.language,
       // -> Where it goes back, and in what: the editor is handed text and hands text back, and the
@@ -1798,12 +1811,48 @@ function insertFilesAsAssets(files) {
     })
     return
   }
-  const markup = files.map((file) => {
-    const blobUrl = editorStore.addPendingAsset(file)
-    return `${file.type.startsWith('image/') ? '!' : ''}[${file.name}](${blobUrl})`
-  })
-  // -> One per line: two images on the same line is rarely what was meant by dropping two files
-  insertAtCursor({ content: markup.join('\n') })
+  const markup = files.map((file) => ({
+    name: file.name,
+    url: editorStore.addPendingAsset(file),
+    isImage: file.type.startsWith('image/')
+  }))
+  insertAtCursor({ content: filesMarkup(markup, editor.getPosition()) })
+}
+
+/**
+ * Markdown for files going into the page at `position`: an image as one, anything else as a link with
+ * its name for text.
+ *
+ * One per line: two images on the same line is rarely what was meant by dropping two files.
+ *
+ * Except an image going into a gallery's body, which is written the way the gallery reads its list --
+ * an address on a line, as a list item (`- /media/photo.png`) so that the lines stay apart once
+ * markdown has had them. In a fence there, which hands the gallery its body untouched, the bare address
+ * instead: the dash would be read as an address of its own. Either way it needs a line to itself, so a
+ * caret in the middle of one breaks out of it first.
+ *
+ * @param {Array<{ name: string, url: string, isImage: boolean }>} files
+ * @param {import('monaco-editor').IPosition} position
+ */
+function filesMarkup(files, position) {
+  const model = editor.getModel()
+  const body = blockBodyAt(model.getValue(), position.lineNumber)
+  const gallery = body?.block === 'gallery' ? body : null
+  const markup = files
+    .map((file) => {
+      if (gallery && file.isImage) {
+        return gallery.fenced ? file.url : `- ${file.url}`
+      }
+      return `${file.isImage ? '!' : ''}[${file.name}](${file.url})`
+    })
+    .join('\n')
+  if (!gallery) {
+    return markup
+  }
+  const line = model.getLineContent(position.lineNumber)
+  const before = line.slice(0, position.column - 1).trim().length > 0 ? '\n' : ''
+  const after = line.slice(position.column - 1).trim().length > 0 ? '\n' : ''
+  return `${before}${markup}${after}`
 }
 
 /** Whether a paste or drop is carrying files, as opposed to text. */
@@ -1929,11 +1978,13 @@ function reloadEditorContent({ replacements = [] } = {}) {
  * the binding is in place, since a source put in before it would be overwritten by the room's.
  */
 /**
- * A level-one heading line, split into what introduces it and its text. An empty one -- `#` alone,
- * which markdown reads as a heading with no text -- matches too, since that is what a title cleared
- * mid-edit leaves behind.
+ * A level-one heading line, capturing what introduces it. An empty one -- `#` alone, which markdown
+ * reads as a heading with no text -- matches too, since that is what a title cleared mid-edit leaves
+ * behind. Nothing past the `#` is split up, so there is one way to match: a pattern that also told
+ * the text from its trailing spaces backtracks quadratically on a long run of them ending in a
+ * character `.` does not match, and the line is one a collaborator wrote.
  */
-const H1_LINE = /^( {0,3}#)(?:[ \t]+(.*?))?[ \t]*$/
+const H1_LINE = /^( {0,3}#)(?:[ \t].*)?$/
 
 /**
  * A live note's title, typed into the bar above the editor, written into the note itself: the H1 that
@@ -2267,6 +2318,15 @@ onMounted(async () => {
       }
     }
   })
+
+  /*
+    Line feeds only, regardless of what the platform or the loaded text uses. Monaco takes a model's
+    line ending from its text, and falls back to CRLF on Windows when the text has none to go by -- a
+    new page. Every parser reading `getValue()` splits on `\n` and anchors on `$`, so a `\r` left at
+    the end of each line hid every block's lenses from an author on Windows. Done before the change
+    listener is attached, so that loading a page does not count as an edit.
+  */
+  editor.getModel().setEOL(monaco.editor.EndOfLineSequence.LF)
 
   // -> Handle content change
   editor.onDidChangeModelContent(syncContentToStore)

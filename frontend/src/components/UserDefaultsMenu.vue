@@ -19,7 +19,6 @@
           </w-item-section>
           <w-item-section>
             <w-select
-              outlined
               v-model="state.timezone"
               :options="timezones"
               option-value="value"
@@ -40,7 +39,6 @@
           </w-item-section>
           <w-item-section>
             <w-select
-              outlined
               v-model="state.dateFormat"
               emit-value
               map-options
@@ -59,8 +57,7 @@
           <w-item-section class="flex-none">
             <w-btn-toggle
               v-model="state.timeFormat"
-              push
-              glossy
+              depth
               no-caps
               toggle-color="primary"
               :options="timeFormats" />
@@ -90,13 +87,14 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import { apiFailureMessage } from '@/helpers/apiError'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { notify } from '@/composables/notify'
 
 // I18N
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // DATA
 
@@ -144,7 +142,12 @@ async function save() {
     }).json()
     if (!resp?.ok) {
       throw new Error(
-        t(`admin.users.${resp?.error}`, resp?.message || 'An unexpected error occured.')
+        apiFailureMessage(resp, {
+          t,
+          te,
+          prefix: 'admin.users',
+          fallback: 'An unexpected error occured.'
+        })
       )
     }
     notify({

@@ -20,7 +20,7 @@ import { rewriteSourceLinks } from '../helpers/linkRewrite.ts'
 import type { SourceSyntax } from '../helpers/linkRewrite.ts'
 import { relinkHref, rewriteRenderLinks } from '../helpers/pageLinks.ts'
 import { currentVia } from '../helpers/via.ts'
-import type { AccessActor } from './groups.ts'
+import { SYSTEM_PERMISSION, type AccessActor } from './groups.ts'
 import type { RulePageRef } from '../helpers/pageRules.ts'
 import type { FastifyRequest } from 'fastify'
 import type { TocNode } from './rendering.ts'
@@ -30,6 +30,9 @@ import type { StoragePageContent, StoragePageRef } from './storage.ts'
 import type { PageRatingsCache } from './pageRatings.ts'
 import type { LifecycleBanner } from './pageLifecycle.ts'
 import type { SignOffMode } from './pageSignOff.ts'
+
+/** The database, or a transaction on it — for a write that may have to be part of a bigger one. */
+type Executor = typeof WIKI.db | Parameters<Parameters<typeof WIKI.db.transaction>[0]>[0]
 
 /** What each editor produces, which is what the content column holds. */
 const EDITOR_CONTENT_TYPES: Record<string, string> = {
@@ -351,6 +354,8 @@ export interface Page {
    * `manage:pages` sets or clears it (`setEditLock`), and every write here refuses a locked page.
    */
   isEditLocked: boolean
+  /** Whether the page is a template — see `pages.isTemplate` in the schema. */
+  isTemplate: boolean
   /** Whether this page shows what links to it. The site-wide switch is `features.backlinks`. */
   allowBacklinks: boolean
   relations: any[]
@@ -409,6 +414,23 @@ export interface Page {
   signOffMode: SignOffMode
 }
 
+/** A template as `listTemplates` reads it: what the From Template dialog lists, and what decides who sees it. */
+export interface TemplatePage {
+  id: string
+  siteId: string
+  locale: string
+  path: string
+  title: string
+  description: string
+  icon: string
+  iconColor: string
+  editor: string
+  tags: string[]
+  updatedAt: Date
+  hasPassword: boolean
+  isLive: boolean
+}
+
 /** Everything a page can be created with. */
 export interface PageInput {
   path: string
@@ -427,6 +449,8 @@ export interface PageInput {
   publishEndDate?: string | null
   isBrowsable?: boolean
   isSearchable?: boolean
+  /** Ignored unless the author holds `manage:pages` on the page — see `templateFlagFor`. */
+  isTemplate?: boolean
   password?: string
   allowBacklinks?: boolean
   relations?: any[]
@@ -638,6 +662,28 @@ function renderPermissionsFor(actor: PageActor, page: RulePageRef): RenderPermis
     scripts: WIKI.models.groups.checkAccess(actor, 'write:scripts', page),
     styles: WIKI.models.groups.checkAccess(actor, 'write:styles', page)
   }
+}
+
+/**
+ * What a save writes to `isTemplate`: the author's value when they hold `manage:pages` on the page,
+ * and otherwise nothing at all -- undefined, which leaves an existing page as it is and a new one at
+ * the column's default.
+ *
+ * Ignored rather than refused, as a script is from an author without `write:scripts`: the editor
+ * sends every field on every save, so a page saved by somebody who may not change the flag still
+ * carries the value they were shown, and refusing would refuse their edit over a field they never
+ * touched. It is also what lets a copy carry the flag without a check of its own -- a copy made by
+ * somebody who may not mark templates is simply not one.
+ */
+function templateFlagFor(
+  actor: PageActor,
+  page: RulePageRef,
+  input: { isTemplate?: boolean }
+): boolean | undefined {
+  if (input.isTemplate === undefined) {
+    return undefined
+  }
+  return WIKI.models.groups.checkAccess(actor, 'manage:pages', page) ? input.isTemplate : undefined
 }
 
 /**
@@ -1151,6 +1197,7 @@ class Pages {
       ...(withPassword ? { password: row.password } : {}),
       isLocked: locked,
       isEditLocked: row.isEditLocked,
+      isTemplate: row.isTemplate,
       relations: locked ? [] : (row.relations ?? []),
       // -> Not withheld from a locked page: which languages a page exists in is not what a password
       //    covers, and the lock screen is where a reader most needs to be able to switch to one
@@ -1259,12 +1306,24 @@ class Pages {
    * its other rows in from — and what tells it, before anything is saved, that the set already has a
    * page for a locale it has spoken for.
    *
+   * `unpublished` narrows both halves the way it narrows `getPage`: a page asked about that is not
+   * live answers as no page at all, and a counterpart that is not live is left out of the set.
+   *
    * @returns The whole group INCLUDING the page asked about, or null when there is no page there.
    *          A page with no counterparts answers with just itself.
    */
   async localeGroupAt(
     siteId: string,
-    { locale, path }: { locale?: string; path: string }
+    {
+      locale,
+      path,
+      unpublished = true
+    }: {
+      locale?: string
+      path: string
+      /** As for `getPage`. */
+      unpublished?: boolean | ((page: RulePageRef) => boolean)
+    }
   ): Promise<{
     page: PageLocaleRelation & { id: string }
     relations: PageLocaleRelation[]
@@ -1273,6 +1332,14 @@ class Pages {
     //    path does: a path alone names the primary locale's page
     const page = await this.findByPath(siteId, locale || this.defaultLocale(siteId), path)
     if (!page) {
+      return null
+    }
+    if (
+      !page.isLive &&
+      (typeof unpublished === 'function'
+        ? !unpublished({ siteId, locale: page.locale, path: page.path, tags: page.tags ?? [] })
+        : !unpublished)
+    ) {
       return null
     }
     return {
@@ -1285,7 +1352,8 @@ class Pages {
       },
       relations: await this.localeRelationsFor(siteId, {
         localeGroupId: page.localeGroupId,
-        id: page.id
+        id: page.id,
+        unpublished
       })
     }
   }
@@ -1321,7 +1389,13 @@ class Pages {
     return rows[0]?.tags ?? []
   }
 
-  /** One page of a site, by the locale and path that address it. */
+  /**
+   * One page of a site, by the locale and path that address it.
+   *
+   * Regardless of its publish state, with `isLive` saying what that is: every caller answers somebody
+   * about the page it finds, and a page that is not live is only theirs to hear about if they may
+   * edit it.
+   */
   private async findByPath(
     siteId: string,
     locale: string,
@@ -1333,6 +1407,7 @@ class Pages {
     title: string
     tags: string[]
     localeGroupId: string | null
+    isLive: boolean
   } | null> {
     const rows = await WIKI.db
       .select({
@@ -1341,7 +1416,8 @@ class Pages {
         path: pagesTable.path,
         title: pagesTable.title,
         tags: pagesTable.tags,
-        localeGroupId: pagesTable.localeGroupId
+        localeGroupId: pagesTable.localeGroupId,
+        isLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean)
       })
       .from(pagesTable)
       .where(
@@ -1394,6 +1470,23 @@ class Pages {
   }
 
   /**
+   * Whether a page of a translation set may be named to this actor: `read:pages` on it, and either
+   * live or theirs to edit (`helpers/publishing.ts`). What the page view's own list of counterparts
+   * is cut to, asked again by a save so that the two agree on what the author was shown.
+   */
+  private mayNameCounterpart(
+    actor: AccessActor,
+    siteId: string,
+    page: { locale: string; path: string; tags: string[] | null; isLive: boolean }
+  ): boolean {
+    const ref = { siteId, locale: page.locale, path: page.path, tags: page.tags ?? [] }
+    return (
+      WIKI.models.groups.checkAccess(actor, 'read:pages', ref) &&
+      (page.isLive || maySeeUnpublished(actor, ref))
+    )
+  }
+
+  /**
    * Set the locale group a page belongs to: which pages are this page in another language.
    *
    * **The list states the whole group, not this page's half of it.** The panel that sends it shows
@@ -1411,13 +1504,21 @@ class Pages {
    * holds a page for a locale this request speaks for — most importantly for the saving page's OWN
    * locale, which is the case of a French page that is already some other English page's translation.
    *
+   * **A page the author may not see is neither joined, named nor dropped** — one outside `read:pages`
+   * for them, or not live and not theirs to edit (`mayNameCounterpart`). Naming one that is not
+   * already in this page's set is answered exactly as naming nothing; one that IS a member and that
+   * the list leaves out is kept, since nobody can mean to remove a page they were never shown; and a
+   * refusal caused by one says which slot is taken without saying by what.
+   *
    * @param page The page being saved, as it stands in the database.
    * @param wanted Its counterparts. Empty dissolves the group, leaving every member unrelated.
+   * @param actor Who is saving, which decides what in the set they may see.
    */
   private async applyLocaleRelations(
     siteId: string,
     page: { id: string; locale: string; localeGroupId: string | null },
-    wanted: PageLocaleRelationInput[]
+    wanted: PageLocaleRelationInput[],
+    actor: AccessActor
   ): Promise<void> {
     /*
       The group as it will stand, by locale. Seeded with the saving page, which occupies its own
@@ -1435,7 +1536,15 @@ class Pages {
       }
       const path = normalizePagePath(entry?.path ?? '')
       const target = await this.findByPath(siteId, locale, path)
-      if (!target) {
+      /*
+        A page already in this page's set is agreement rather than an instruction, and is not asked
+        about: a save response hands the author the whole set back, and refusing a member they echo
+        would refuse a save that changes nothing about it. Anything else is being joined to this page,
+        which is not for an author to do with a page they may not see -- and refusing it in different
+        words from a missing page would tell them it is there.
+      */
+      const isMember = Boolean(page.localeGroupId) && target?.localeGroupId === page.localeGroupId
+      if (!target || (!isMember && !this.mayNameCounterpart(actor, siteId, target))) {
         throw new CustomError(
           'pageLocaleRelationNotFound',
           `There is no page at "${path}" in locale ${locale} to relate this page to.`
@@ -1478,7 +1587,9 @@ class Pages {
           id: pagesTable.id,
           locale: pagesTable.locale,
           path: pagesTable.path,
-          localeGroupId: pagesTable.localeGroupId
+          tags: pagesTable.tags,
+          localeGroupId: pagesTable.localeGroupId,
+          isLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean)
         })
         .from(pagesTable)
         .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.localeGroupId, groupId)))
@@ -1487,15 +1598,38 @@ class Pages {
         if (claimed?.id === member.id) {
           continue
         }
+        const visible = this.mayNameCounterpart(actor, siteId, member)
         if (groupId === page.localeGroupId) {
-          // -> A member of this page's own group that the request does not name: the author took it
-          //    out of the set, or pointed that locale at a different page, so it is dropped below
+          if (visible) {
+            // -> A member of this page's own group that the request does not name: the author took it
+            //    out of the set, or pointed that locale at a different page, so it is dropped below
+            continue
+          }
+          /*
+            One the author was never shown, so leaving it out says nothing: the page view lists only
+            the counterparts its reader may see, and every save sends that list back. Kept -- and a
+            different page named for its locale is refused, without saying what holds the slot.
+          */
+          if (claimed) {
+            throw new CustomError(
+              'pageLocaleRelationConflict',
+              `This page's set of translations already has a ${member.locale} page. A page has one counterpart per locale.`,
+              409
+            )
+          }
+          desired.set(member.locale, {
+            id: member.id,
+            path: member.path,
+            localeGroupId: member.localeGroupId
+          })
           continue
         }
         if (claimed) {
           throw new CustomError(
             'pageLocaleRelationConflict',
-            `"${chosenPath}" already belongs to a set of translations whose ${member.locale} page is "${member.path}". A page can belong to only one set.`,
+            visible
+              ? `"${chosenPath}" already belongs to a set of translations whose ${member.locale} page is "${member.path}". A page can belong to only one set.`
+              : `"${chosenPath}" already belongs to a set of translations that has a ${member.locale} page. A page can belong to only one set.`,
             409
           )
         }
@@ -1555,10 +1689,17 @@ class Pages {
    * One page at a time rather than in bulk, because the groups they belong to are not the same group
    * and each has to be looked at for whether it still has anybody left in it. A folder move is a rare
    * and deliberate act, so the queries are worth the plainness.
+   *
+   * @param db The transaction the folder is being moved in, so that a move refused partway leaves the
+   *           pages in their groups
    */
-  async detachFromLocaleGroups(siteId: string, ids: string[]): Promise<void> {
+  async detachFromLocaleGroups(
+    siteId: string,
+    ids: string[],
+    db: Executor = WIKI.db
+  ): Promise<void> {
     for (const id of ids) {
-      await this.detachFromLocaleGroup(siteId, id)
+      await this.detachFromLocaleGroup(siteId, id, db)
     }
   }
 
@@ -1569,8 +1710,12 @@ class Pages {
    * translation OF is no longer a question this group answers. Distinct from setting the relations to
    * nothing, which is the group being dissolved by whoever was editing it.
    */
-  private async detachFromLocaleGroup(siteId: string, id: string): Promise<void> {
-    const rows = await WIKI.db
+  private async detachFromLocaleGroup(
+    siteId: string,
+    id: string,
+    db: Executor = WIKI.db
+  ): Promise<void> {
+    const rows = await db
       .select({ localeGroupId: pagesTable.localeGroupId })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.id, id)))
@@ -1579,18 +1724,18 @@ class Pages {
     if (!groupId) {
       return
     }
-    await WIKI.db
+    await db
       .update(pagesTable)
       .set({ localeGroupId: null })
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.id, id)))
     // -> And the group goes with it if this was the last relation anybody had, for the same reason
     //    `applyLocaleRelations` never writes a group of one
-    const remaining = await WIKI.db
+    const remaining = await db
       .select({ id: pagesTable.id })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.localeGroupId, groupId)))
     if (remaining.length < 2) {
-      await WIKI.db
+      await db
         .update(pagesTable)
         .set({ localeGroupId: null })
         .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.localeGroupId, groupId)))
@@ -1756,6 +1901,52 @@ class Pages {
     const build = this.buildSitemapList(siteId).finally(() => sitemapBuilds.delete(siteId))
     sitemapBuilds.set(siteId, build)
     return build
+  }
+
+  /**
+   * Every template of a site in one locale, title order, for the From Template dialog to cut down to
+   * what its requester may use — which no query can express, the rules being resolved a page at a
+   * time. Answered regardless of who is asking: `isLive` and `hasPassword` are here so that the caller
+   * can apply the publish rule and the password the way every other read of a page does.
+   *
+   * A template is a handful of rows, so the whole list is read and filtered rather than paged.
+   */
+  async listTemplates(siteId: string, locale: string): Promise<TemplatePage[]> {
+    const rows = await WIKI.db
+      .select({
+        id: pagesTable.id,
+        locale: pagesTable.locale,
+        path: pagesTable.path,
+        title: pagesTable.title,
+        description: pagesTable.description,
+        icon: pagesTable.icon,
+        config: pagesTable.config,
+        editor: pagesTable.editor,
+        tags: pagesTable.tags,
+        updatedAt: pagesTable.updatedAt,
+        hasPassword:
+          sql<boolean>`${pagesTable.password} IS NOT NULL AND ${pagesTable.password} <> ''`.mapWith(
+            Boolean
+          ),
+        isLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean)
+      })
+      .from(pagesTable)
+      .where(
+        and(
+          eq(pagesTable.siteId, siteId),
+          eq(pagesTable.locale, locale),
+          eq(pagesTable.isTemplate, true)
+        )
+      )
+      .orderBy(pagesTable.title)
+    return rows.map(({ config, ...row }) => ({
+      ...row,
+      siteId,
+      description: row.description ?? '',
+      icon: row.icon ?? '',
+      iconColor: (config as Record<string, any>)?.iconColor ?? '',
+      tags: row.tags ?? []
+    }))
   }
 
   /** Drop every site's cached sitemap list, for a change that could have altered any of them. */
@@ -2104,8 +2295,12 @@ class Pages {
    * Deliberately the only way past the lock: a reader gets the body from here or from a `getPage` the
    * route has already marked as unlocked, and never from a flag the browser sent.
    *
-   * @returns The page, its body included, or null when the password is wrong or the page has none —
-   *          the caller cannot tell those apart, and neither can whoever is guessing.
+   * A password is a lock on top of the page rules, never a way round them: a page the requester may
+   * not read is refused before its password is so much as compared, exactly as a wrong one is.
+   *
+   * @returns The page, its body included, or null when the password is wrong, the page has none, or
+   *          the requester may not read it — the caller cannot tell those apart, and neither can
+   *          whoever is guessing.
    */
   async unlockPage({
     siteId,
@@ -2113,6 +2308,7 @@ class Pages {
     hash,
     locale,
     password,
+    readable,
     unpublished = true
   }: {
     siteId: string
@@ -2120,6 +2316,12 @@ class Pages {
     hash?: string
     locale?: string
     password: string
+    /**
+     * Whether the requester may read this page (`read:pages` on it). Asked of the page once it is
+     * found, since a request addressing one by hash does not know which page it is. No default:
+     * whoever unlocks a page has to say who may read it.
+     */
+    readable: (page: RulePageRef) => boolean
     /** As for `getPage`. */
     unpublished?: boolean | ((page: RulePageRef) => boolean)
   }): Promise<Page | null> {
@@ -2136,7 +2338,9 @@ class Pages {
       unlocked: false,
       withPassword: false
     })
-    if (!page?.isLocked) {
+    // -> Not readable answers as a wrong password does, so that this cannot be used to learn either
+    //    that a page is there or what unlocks it
+    if (!page?.isLocked || !readable(page)) {
       return null
     }
     const stored = await WIKI.db
@@ -2212,7 +2416,7 @@ class Pages {
       fileName: pathParts.at(-1)!,
       contentType: EDITOR_CONTENT_TYPES[editor] ?? 'text'
     })
-    await this.guardFeedbackBoards(siteId, locale, path, editor)
+    await this.guardFeedbackBoards(siteId, locale, path, editor, actor)
 
     const alias = await this.validateAlias(siteId, input.alias)
     assertValidTags(input.tags, carriedTags)
@@ -2247,6 +2451,7 @@ class Pages {
         // -> A redirection has nothing to find: a result for it would be a result whose page is a
         //    doorway to the page the reader actually wanted, which is the one search should offer
         isSearchable: isRedirect ? false : (input.isSearchable ?? true),
+        isTemplate: templateFlagFor(actor, { siteId, locale, path, tags: input.tags ?? [] }, input),
         locale,
         password: input.password || null,
         path,
@@ -2276,7 +2481,8 @@ class Pages {
         await this.applyLocaleRelations(
           siteId,
           { id: page.id, locale, localeGroupId: null },
-          input.localeRelations
+          input.localeRelations,
+          actor
         )
       }
       await WIKI.models.tree.addPage({
@@ -2416,13 +2622,51 @@ class Pages {
   }
 
   /**
+   * Set the table of contents depth of every page of a site at once — an administrator carrying a
+   * new site default over to the pages that already exist, which `buildConfig` only hands to pages
+   * created after it.
+   *
+   * Only the one key of the `config` blob: not a save, so like `setEditLock` it records no version,
+   * moves neither `updatedAt` nor anything a storage target holds (page display options are not part
+   * of what a target stores), and needs no re-render, since the stored `toc` holds every heading and
+   * the depth is applied when the page is shown. Edit-locked pages are left as they are, the same
+   * refusal `assertEditable` gives a single page, taken here as a skip so the rest still go through.
+   *
+   * @returns How many pages were changed, and how many were passed over for being locked
+   */
+  async applyTocDepth(
+    siteId: string,
+    tocDepth: { min: number; max: number }
+  ): Promise<{ updated: number; skippedLocked: number }> {
+    const updated = await WIKI.db
+      .update(pagesTable)
+      .set({
+        config: sql`jsonb_set(${pagesTable.config}, '{tocDepth}', ${JSON.stringify(tocDepth)}::jsonb, true)`
+      })
+      .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.isEditLocked, false)))
+      .returning({ id: pagesTable.id })
+    const [{ count }] = await WIKI.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(pagesTable)
+      .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.isEditLocked, true)))
+    return { updated: updated.length, skippedLocked: count }
+  }
+
+  /**
    * Update a page. Only the fields present in the patch are touched.
+   *
+   * @param options.renderPermissions What the render may carry, in place of what the actor may put in
+   *   this page. For a save made on the page's behalf rather than as its author's own writing — Check
+   *   and Fix Content rewrites the syntax of somebody else's page and renders it again, and a render
+   *   sanitized against an administrator's permissions would bring back every embed the sanitizer once
+   *   took out of it. See `rendering.inheritedPermissions`.
    */
   async updatePage(
     siteId: string,
     id: string,
     patch: Partial<PageInput>,
-    actor: PageActor
+    actor: PageActor,
+    options: { renderPermissions?: RenderPermissions } = {}
   ): Promise<PageChange | null> {
     const results = await WIKI.db
       .select()
@@ -2446,7 +2690,8 @@ class Pages {
       await this.applyLocaleRelations(
         siteId,
         { id: existing.id, locale: existing.locale, localeGroupId: existing.localeGroupId },
-        patch.localeRelations
+        patch.localeRelations,
+        actor
       )
     }
 
@@ -2505,6 +2750,11 @@ class Pages {
     if (patch.password !== undefined) {
       values.password = patch.password || null
     }
+    // -> Asked of the page as it stands, as every permission a save carries is
+    const isTemplate = templateFlagFor(actor, existing, patch)
+    if (isTemplate !== undefined) {
+      values.isTemplate = isTemplate
+    }
     if (patch.relations !== undefined) {
       values.relations = patch.relations
     }
@@ -2516,7 +2766,7 @@ class Pages {
       Against the page as it stands, which is also what the route's own `write:pages` check asks
       about: a save never moves a page, and a retag it carries is its own permission (`write:tags`).
     */
-    const allowed = renderPermissionsFor(actor, existing)
+    const allowed = options.renderPermissions ?? renderPermissionsFor(actor, existing)
 
     // -> A render only means anything next to the content it came from, so the two move together
     let renderHrefs: string[] | undefined
@@ -2811,7 +3061,7 @@ class Pages {
         fileName: newPath.split('/').at(-1)!,
         contentType: page.contentType
       })
-      await this.guardFeedbackBoards(siteId, newLocale, newPath, page.editor)
+      await this.guardFeedbackBoards(siteId, newLocale, newPath, page.editor, actor)
     }
 
     /*
@@ -3342,7 +3592,7 @@ class Pages {
       fileName: pathParts.at(-1)!,
       contentType
     })
-    await this.guardFeedbackBoards(siteId, locale, path, editor)
+    await this.guardFeedbackBoards(siteId, locale, path, editor, actor)
 
     // -> Kept only while it is still free: an alias is unique across the site, and one taken since is
     //    somebody else's now
@@ -3719,16 +3969,19 @@ class Pages {
 
   /**
    * Refuse a page that would land in a feedback board's folder without being one of its ideas, or a
-   * board that would land on a folder already holding something else — see `feedback.refuseNonIdea`.
+   * board that would land on a folder already holding something — see `feedback.refuseNonIdea` and
+   * `feedback.guardBoardFolder`.
    *
    * @param path Slash-separated path the page is going to
+   * @param actor Who is putting it there: only `manage:system` may bring a board over existing pages
    * @throws `feedbackIdeasOnly`
    */
   private async guardFeedbackBoards(
     siteId: string,
     locale: string,
     path: string,
-    editor: string
+    editor: string,
+    actor: AccessActor
   ): Promise<void> {
     WIKI.models.feedback.refuseNonIdea(siteId, locale, {
       kind: 'page',
@@ -3736,7 +3989,9 @@ class Pages {
       editor
     })
     if (editor === FEEDBACK_EDITOR) {
-      await WIKI.models.feedback.guardBoardFolder(siteId, locale, path)
+      await WIKI.models.feedback.guardBoardFolder(siteId, locale, path, {
+        adoptPages: actor.permissions.includes(SYSTEM_PERMISSION)
+      })
     }
   }
 
@@ -4092,15 +4347,17 @@ class Pages {
   async getPathFromAlias(
     siteId: string,
     alias: string
-  ): Promise<{ id: string; path: string; locale: string; tags: string[] } | null> {
-    // -> The locale and the tags come back alongside the path because the caller has to decide
-    //    whether this reader may know the page exists, and a rule reads all three
+  ): Promise<{ id: string; path: string; locale: string; tags: string[]; isLive: boolean } | null> {
+    // -> The locale, the tags and the publish state come back alongside the path because the caller
+    //    has to decide whether this reader may know the page exists: a rule reads the first three,
+    //    and a page that is not live is only known to whoever may edit it
     const results = await WIKI.db
       .select({
         id: pagesTable.id,
         path: pagesTable.path,
         locale: pagesTable.locale,
-        tags: pagesTable.tags
+        tags: pagesTable.tags,
+        isLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean)
       })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.alias, alias)))
@@ -4111,9 +4368,9 @@ class Pages {
   /**
    * Where the page with this id lives, for the short link that names it.
    *
-   * The id half of `getPathFromAlias`, and it answers with the same four fields for the same reason:
-   * the caller has to decide whether this reader may be told the page exists, and a page rule reads
-   * the path, the locale and the tags to say so.
+   * The id half of `getPathFromAlias`, and it answers with the same fields for the same reason: the
+   * caller has to decide whether this reader may be told the page exists, and a page rule reads the
+   * path, the locale and the tags to say so, and the publish state decides who else may know of it.
    *
    * An id is the one name for a page that never changes — an alias can be retyped and a path can be
    * moved — which is what makes it worth a link of its own.
@@ -4121,13 +4378,14 @@ class Pages {
   async getPathFromId(
     siteId: string,
     id: string
-  ): Promise<{ id: string; path: string; locale: string; tags: string[] } | null> {
+  ): Promise<{ id: string; path: string; locale: string; tags: string[]; isLive: boolean } | null> {
     const results = await WIKI.db
       .select({
         id: pagesTable.id,
         path: pagesTable.path,
         locale: pagesTable.locale,
-        tags: pagesTable.tags
+        tags: pagesTable.tags,
+        isLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean)
       })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.id, id)))

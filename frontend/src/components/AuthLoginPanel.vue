@@ -9,10 +9,10 @@
       way from the form being read — a login that quietly does nothing is how a wrong password looks
       when the only thing that said so has already gone.
     -->
-    <w-banner v-if="state.errorMessage" class="auth-error" role="alert">
+    <w-banner v-if="error.message" class="auth-error" role="alert">
       <template #avatar><w-icon name="mdi:alert" size="24px" /></template>
-      <div class="auth-error-message">{{ state.errorMessage }}</div>
-      <div class="auth-error-caption" v-if="state.errorCaption">{{ state.errorCaption }}</div>
+      <div class="auth-error-message">{{ error.message }}</div>
+      <div class="auth-error-caption" v-if="error.caption">{{ error.caption }}</div>
     </w-banner>
     <!--
       Nothing until the strategies are known.
@@ -83,7 +83,6 @@
           ref="loginEmailIpt"
           v-model="state.username"
           autofocus
-          outlined
           :label="
             t(`auth.fields.` + (selectedStrategy.activeStrategy?.strategy?.usernameType ?? `email`))
           "
@@ -100,7 +99,6 @@
         <w-input
           class="mt-2"
           v-model="state.password"
-          outlined
           :label="t(`auth.fields.password`)"
           :rules="loginPasswordValidation"
           lazy-rules="ondemand"
@@ -190,7 +188,6 @@
         <w-input
           ref="forgotEmailIpt"
           v-model="state.username"
-          outlined
           :rules="userEmailValidation"
           lazy-rules="ondemand"
           hide-bottom-space
@@ -257,7 +254,6 @@
         <w-input
           v-model="state.newPassword"
           autofocus
-          outlined
           :label="t(`auth.changePwd.newPassword`)"
           type="password"
           autocomplete="new-password"
@@ -275,7 +271,6 @@
         <w-input
           class="mt-2"
           v-model="state.newPasswordVerify"
-          outlined
           :label="t(`auth.changePwd.newPasswordVerify`)"
           type="password"
           autocomplete="new-password"
@@ -313,7 +308,6 @@
         <w-input
           ref="registerNameIpt"
           v-model="state.newName"
-          outlined
           :rules="userNameValidation"
           lazy-rules="ondemand"
           hide-bottom-space
@@ -325,7 +319,6 @@
           class="mt-2"
           type="email"
           v-model="state.newEmail"
-          outlined
           :rules="userEmailValidation"
           lazy-rules="ondemand"
           hide-bottom-space
@@ -336,7 +329,6 @@
         <w-input
           class="mt-2"
           v-model="state.newPassword"
-          outlined
           :label="t(`auth.fields.password`)"
           type="password"
           autocomplete="new-password"
@@ -354,7 +346,6 @@
         <w-input
           class="mt-2"
           v-model="state.newPasswordVerify"
-          outlined
           :label="t(`auth.fields.verifyPassword`)"
           type="password"
           autocomplete="new-password"
@@ -395,7 +386,6 @@
           v-if="!state.changePwdForced"
           ref="changePwdCurrentIpt"
           v-model="state.password"
-          outlined
           type="password"
           :rules="loginPasswordValidation"
           lazy-rules="ondemand"
@@ -408,7 +398,6 @@
           class="mt-2"
           ref="changePwdNewPwdIpt"
           v-model="state.newPassword"
-          outlined
           :label="t(`auth.changePwd.newPassword`)"
           type="password"
           autocomplete="new-password"
@@ -426,7 +415,6 @@
         <w-input
           class="mt-2"
           v-model="state.newPasswordVerify"
-          outlined
           :label="t(`auth.changePwd.newPasswordVerify`)"
           type="password"
           autocomplete="new-password"
@@ -562,7 +550,7 @@ import { useDark } from '@/composables/dark'
 import { apiErrorMessage } from '@/helpers/apiError'
 import { copyToClipboard } from '@/helpers/clipboard'
 import { localizeError } from '@/helpers/localization'
-import { loginDestination, redirectTargetOr } from '@/helpers/loginRedirect'
+import { loginDestination, loginLandingFor, loginOrigin } from '@/helpers/loginRedirect'
 
 import { useAuthConfigStore } from '@/stores/authConfig'
 import { useCommonStore } from '@/stores/common'
@@ -621,6 +609,8 @@ const state = reactive({
   /** What the error box above the panel says, if anything. Set by `showError()`. */
   errorMessage: '',
   errorCaption: '',
+  /** The code from `?error=`, when a provider login failed elsewhere. Set by `reportRedirectLoginError()`. */
+  redirectErrorCode: '',
   /*
     Whether a request that could carry the flow forward is already out.
 
@@ -832,13 +822,32 @@ function switchTo(screen) {
 function showError(message, caption = '') {
   state.errorMessage = message
   state.errorCaption = caption
+  state.redirectErrorCode = ''
 }
 
 /** Take the error box away. Called as each action starts, so nothing answers for the previous one. */
 function clearError() {
   state.errorMessage = ''
   state.errorCaption = ''
+  state.redirectErrorCode = ''
 }
+
+/*
+  What the error box says. A failed provider login is kept as its code and translated here rather
+  than when it is read: it is read in `onMounted`, and on the fresh page load the provider's redirect
+  always is, the locale strings are still being fetched (`App.vue` -> `applyLocale`) — a `t()` called
+  then answers with the key itself, and stored as a string it stays that way for the life of the
+  page. Inside a computed it re-evaluates when `setLocaleMessage` fills the strings in. Every other
+  error follows something the reader did, by which time the strings are long since there.
+*/
+const error = computed(() =>
+  state.redirectErrorCode
+    ? {
+        message: t('auth.errors.loginError'),
+        caption: localizeError(state.redirectErrorCode, t)
+      }
+    : { message: state.errorMessage, caption: state.errorCaption }
+)
 
 /**
  * End a flow on the success screen.
@@ -886,14 +895,18 @@ async function fetchStrategies(showAll = false) {
 function authorizeUrl(str) {
   const params = new URLSearchParams({ siteId: siteStore.id })
   /*
-    The page the reader was sent here from, if any. The provider flow cannot come back through the
-    code below -- it lands on the callback route, which redirects -- so the destination travels with
-    the request and is handed back by the callback instead. Without one, the server falls back to the
-    login redirect settings.
+    The page the reader was sent here from, if any, and the page the login was made from. The
+    provider flow cannot come back through the code below -- it lands on the callback route, which
+    redirects -- so both travel with the request and the callback decides between them and the login
+    redirect settings the same way `loginLandingFor` does.
   */
   const destination = loginDestination()
   if (destination) {
     params.set('redirect', destination)
+  }
+  const origin = loginOrigin()
+  if (origin) {
+    params.set('from', origin)
   }
   return `/_api/auth/${str.id}/authorize?${params.toString()}`
 }
@@ -951,10 +964,11 @@ async function handleLoginResponse(resp) {
       })
       /*
         The page the reader was sent here from wins; a login somebody chose to make goes where the
-        server says, which is the first-login or login redirect of their groups or the site.
+        server says, which is the first-login or login redirect of their groups or the site -- or,
+        where that is only the home page, back to the page it was made from.
       */
       setTimeout(() => {
-        window.location.replace(loginDestination() ?? redirectTargetOr(resp.redirect))
+        window.location.replace(loginLandingFor(resp.redirect))
       }, 1000)
       break
     }
@@ -1456,7 +1470,7 @@ function autoLogin() {
   if (
     !siteStore.auth.autoLogin ||
     state.screen !== 'login' ||
-    state.errorMessage ||
+    error.value.message ||
     showsAllStrategies()
   ) {
     return
@@ -1481,7 +1495,8 @@ function reportRedirectLoginError() {
   if (!code) {
     return
   }
-  showError(t('auth.errors.loginError'), localizeError(code, t))
+  clearError()
+  state.redirectErrorCode = code
   clearQueryParams(['error'])
 }
 

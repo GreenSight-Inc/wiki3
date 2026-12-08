@@ -190,7 +190,6 @@
               <div class="mt-2 flex items-center gap-2">
                 <w-input
                   class="min-w-0 flex-1"
-                  outlined
                   dense
                   v-model="state.site.guidelinesPath"
                   :prefix="`/`"
@@ -338,7 +337,6 @@
             </w-item-section>
             <w-item-section style="flex: 0 0 200px">
               <w-input
-                outlined
                 dense
                 v-model.number="state.config.maxResultChars"
                 :suffix="t(`admin.mcp.charsSuffix`)"
@@ -354,7 +352,6 @@
             </w-item-section>
             <w-item-section style="flex: 0 0 200px">
               <w-input
-                outlined
                 dense
                 v-model.number="state.config.rateLimitBurst"
                 :suffix="t(`admin.mcp.callsSuffix`)"
@@ -370,7 +367,6 @@
             </w-item-section>
             <w-item-section style="flex: 0 0 200px">
               <w-input
-                outlined
                 dense
                 v-model.number="state.config.rateLimitPerMinute"
                 :suffix="t(`admin.mcp.perMinuteSuffix`)"
@@ -544,6 +540,7 @@ const toolGroups = [
   { key: 'pages', icon: 'parchment', scopes: 'mcp:read + pages:read' },
   { key: 'history', icon: 'historical', scopes: 'mcp:read + pages:read' },
   { key: 'glossary', icon: 'index', scopes: 'mcp:* + glossary:*' },
+  { key: 'navigation', icon: 'navigation-toolbar-top', scopes: 'mcp:* + navigation:*' },
   { key: 'comments', icon: 'discussion-forum', scopes: 'mcp:* + comments:*' },
   { key: 'suggest', icon: 'merge-files', scopes: 'mcp:write + approvals:write' },
   { key: 'edit', icon: 'pen', scopes: 'mcp:write + pages:write' },

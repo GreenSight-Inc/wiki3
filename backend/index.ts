@@ -14,7 +14,6 @@ import fastify from 'fastify'
 import fastifyCompress from '@fastify/compress'
 import fastifyCors from '@fastify/cors'
 import fastifyCookie from '@fastify/cookie'
-import fastifyFavicon from 'fastify-favicon'
 import fastifyFormBody from '@fastify/formbody'
 import fastifyHelmet from '@fastify/helmet'
 import fastifySensible from '@fastify/sensible'
@@ -38,7 +37,12 @@ import { runStartupChecks } from './core/startupChecks.ts'
 import { grantsScope, requiredScope } from './models/personalTokens.ts'
 import { SESSION_MAX_AGE_DAYS } from './models/sessions.ts'
 import { replayedKeyId } from './mcp/inject.ts'
-import { renderAppShell } from './helpers/appShell.ts'
+import { legacyPathRedirect, renderAppShell } from './helpers/appShell.ts'
+import {
+  MAINTENANCE_HEADER,
+  maintenanceRefusal,
+  maintenanceRefusalMessage
+} from './helpers/maintenance.ts'
 import {
   isPageUrl,
   originOf,
@@ -350,6 +354,9 @@ async function initHTTPServer() {
     upgrade handler is installed on the HTTP server itself, and before the routes below because a
     route declaring `websocket: true` needs it already there.
 
+    A handshake is not subject to CORS, so every websocket route refuses one opened from another host
+    (`isCrossOrigin` in `helpers/common.ts`) before anything else — a new route included.
+
     `maxPayload` bounds a single frame: these carry keystrokes and cursor positions, and the largest
     legitimate one is a client handing over a document it edited while offline.
   */
@@ -412,16 +419,22 @@ async function initHTTPServer() {
   // Public Assets
   // ----------------------------------------
 
-  app.register(fastifyFavicon, {
-    path: path.join(WIKI.ROOTPATH, 'assets'),
-    name: 'favicon.ico'
-  })
+  const assetsRoot = path.join(WIKI.ROOTPATH, 'assets/_assets')
+  // -> The frontend's renderer entry keeps a fixed name (see `frontend/vite.config.js`) but does
+  //    nothing except import a hashed chunk, so a copy held across an upgrade names a chunk that is
+  //    gone. It is revalidated on every use instead; it is a few bytes and answers 304 by ETag.
+  const rendererEntry = path.join(assetsRoot, 'renderer.js')
   app.register(fastifyStatic, {
     prefix: '/_assets/',
-    root: path.join(WIKI.ROOTPATH, 'assets/_assets'),
+    root: assetsRoot,
     index: false,
     maxAge: '7d',
-    decorateReply: false
+    decorateReply: false,
+    setHeaders: (reply, filePath) => {
+      if (filePath === rendererEntry) {
+        reply.header('Cache-Control', 'no-cache')
+      }
+    }
   })
 
   // ----------------------------------------
@@ -438,7 +451,10 @@ async function initHTTPServer() {
     cookie: {
       httpOnly: true,
       maxAge: SESSION_MAX_AGE_DAYS * 24 * 60 * 60 * 1000,
-      secure: 'auto'
+      secure: 'auto',
+      // -> Said outright rather than left to the browser, whose default for a cookie that names none
+      //    is not Lax everywhere. The login flow is built on it — see `AUTH_FLOW_COOKIE`
+      sameSite: 'lax'
     },
     saveUninitialized: false,
     store: {
@@ -763,6 +779,27 @@ async function initHTTPServer() {
   app.addHook('onRequest', metricsHook)
 
   // ----------------------------------------
+  // Maintenance Mode
+  // ----------------------------------------
+
+  /*
+    A site in maintenance refuses what its mode holds back, for every requester it applies to — see
+    `helpers/maintenance.ts` for what each mode refuses, and `config.maintenance` for the routes that
+    stay open. After the session and API key hooks, since who bypasses it is decided by their groups,
+    and before the body is read, for the reason the permission hook gives.
+
+    503, the status that says the refusal is temporary. The header names the mode, so that the app
+    can tell this from any other 503 and switch to the right view.
+  */
+  app.addHook('onRequest', async (req, reply) => {
+    const mode = maintenanceRefusal(req)
+    if (mode) {
+      reply.header(MAINTENANCE_HEADER, mode)
+      return reply.serviceUnavailable(maintenanceRefusalMessage(mode))
+    }
+  })
+
+  // ----------------------------------------
   // SEO
   // ----------------------------------------
 
@@ -863,9 +900,9 @@ async function initHTTPServer() {
   app.register(import('./controllers/thumb.ts'), { prefix: '/_thumb' })
   app.register(import('./controllers/user.ts'), { prefix: '/_user' })
 
-  // -> At the root and with no prefix of their own: `robots.txt` and `sitemap.xml` are names a crawler
-  //    asks for by convention, the same way `favicon.ico` is, and `RESERVED_ROOT_FILES` is what keeps
-  //    the SEO hook above from mistaking either for a page path
+  // -> At the root and with no prefix of their own: `robots.txt`, `sitemap.xml` and `favicon.ico` are
+  //    names a crawler asks for by convention, and `RESERVED_ROOT_FILES` is what keeps the SEO hook
+  //    above from mistaking any of them for a page path
   app.register(import('./controllers/rootFiles.ts'))
 
   // ----------------------------------------
@@ -926,6 +963,19 @@ async function initHTTPServer() {
       stop serving the app to a reader whose browser would have rendered the page anyway.
     */
     const siteId = WIKI.sitesMappings[req.hostname] || WIKI.sitesMappings['*']
+
+    // -> An old link to a path that had underscores, now at its hyphenated spelling. See
+    //    `legacyPathRedirect` for when this answers and why it is permanent. A failure is logged and
+    //    the request answered as if there were nothing to redirect to
+    try {
+      const legacyTarget = await legacyPathRedirect(req, siteId)
+      if (legacyTarget) {
+        return reply.redirect(legacyTarget, 301)
+      }
+    } catch (err: any) {
+      WIKI.logger.warn(`Cannot look up a hyphenated page for ${urlPath}: ${err.message}`)
+    }
+
     let doc = { html: shell, status: 200, robots: null as string | null }
     try {
       doc = await renderAppShell(req, siteId, shell)

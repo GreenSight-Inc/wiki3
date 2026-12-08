@@ -36,12 +36,14 @@
           <icon-picker-dialog :model-value="pageStore.icon" @update:model-value="setIcon" />
         </w-menu>
       </w-btn>
+      <!-- -> Through `--page-header-icon-compact`, which the collapsed header sets to shrink the icon's
+              box and not only its drawing; see `_page-chrome.scss` -->
       <w-icon
         class="rounded"
         :class="iconColorClass"
         v-else
         :name="pageStore.icon"
-        :size="iconSize" />
+        :size="`var(--page-header-icon-compact, ${iconSize})`" />
     </div>
     <!-- PAGE HEADER -->
     <!--
@@ -924,6 +926,9 @@ async function createPage() {
       folderPath: '',
       itemTitle: pageStore.title,
       itemFileName: pageStore.path,
+      // -> A path somebody already asked for -- the missing page they followed a link to -- is
+      //    offered as it is, rather than replaced with one made from the title
+      keepPath: editorStore.pathChosen,
       locale: pageStore.locale
     }
   }).onOk(async ({ path, title, locale }) => {

@@ -312,7 +312,7 @@
               <w-list dense padding>
                 <template v-for="item of tableActions" :key="item.key">
                   <w-separator v-if="item.divider" class="my-2" />
-                  <w-item v-else clickable @click="item.run">
+                  <w-item v-else-if="!item.hidden" clickable @click="item.run">
                     <w-item-section side><w-icon :name="item.icon" /></w-item-section>
                     <w-item-section>
                       <w-item-label>{{ t(item.label) }}</w-item-label>
@@ -386,7 +386,7 @@
                   <w-list dense padding>
                     <template v-for="item of tableMoreActions" :key="item.key">
                       <w-separator v-if="item.divider" class="my-2" />
-                      <w-item v-else clickable @click="item.run">
+                      <w-item v-else-if="!item.hidden" clickable @click="item.run">
                         <w-item-section side><w-icon :name="item.icon" /></w-item-section>
                         <w-item-section>
                           <w-item-label>{{ t(item.label) }}</w-item-label>
@@ -465,7 +465,14 @@ import { dialog } from '@/composables/dialog'
 import { useImagePropertiesDialog } from '@/composables/imagePropertiesDialog'
 import { notify } from '@/composables/notify'
 import { assetPath } from '@/helpers/assets'
-import { blockMarkdown, blockPropsFilled, isCanvasBlock, writtenProps } from '@/helpers/blocks'
+import {
+  blockMarkdown,
+  blockPropsValid,
+  initialValues,
+  isCanvasBlock,
+  lockedValues,
+  writtenProps
+} from '@/helpers/blocks'
 import { classValues } from '@/helpers/markdownImages'
 import { renderPermissionsOf, sanitizeRender } from '@/helpers/sanitizeRender'
 
@@ -504,6 +511,7 @@ import {
   toggleHeading,
   toggleList
 } from '@/editor/visual/commands'
+import { insertGalleryItems } from '@/editor/visual/gallery'
 import { applyImageEdit, applyImageSrc, findImage, imageClasses } from '@/editor/visual/images'
 import { applyLink, removeLink } from '@/editor/visual/links'
 import { chooseSlashItem, highlightSlashItem } from '@/editor/visual/slash'
@@ -616,6 +624,7 @@ const disabledBlockTags = new Set()
 let editingBlockPos = null
 
 const underlineEnabled = ref(false)
+const mergeEnabled = ref(false)
 
 // METHODS
 
@@ -692,7 +701,14 @@ const tableActions = [
     key: 'merge',
     icon: 'mdi:table-merge-cells',
     label: 'editor.visual.table.mergeCells',
-    run: () => run(mergeCells)
+    run: () => run(mergeCells),
+    /*
+      Only MultiMarkdown tables can write a merge down (`||`, `^^`), so without `multimdTable` the
+      merge would quietly come apart on save. Splitting stays, for a merge pasted in from elsewhere.
+    */
+    get hidden() {
+      return !mergeEnabled.value
+    }
   },
   {
     key: 'split',
@@ -918,10 +934,7 @@ function insertSiteBlock(definition) {
   if (node?.attrs.name !== definition.block) {
     return
   }
-  const defaults = Object.fromEntries(
-    (definition.props ?? []).map((prop) => [prop.name, prop.default ?? ''])
-  )
-  if (!blockPropsFilled(definition, defaults)) {
+  if (!blockPropsValid(definition, initialValues(definition))) {
     editBlockParams(node, pos)
   } else if (isCanvasBlock(definition)) {
     editBlockContent(node, pos)
@@ -1071,7 +1084,11 @@ function insertAssetClb(opts) {
   switch (opts.type) {
     case 'asset': {
       const isImage = opts.mimeType?.startsWith('image/')
-      markdown = `${isImage ? '!' : ''}[${opts.title}](${assetPath(opts.folderPath, opts.fileName)})`
+      const url = assetPath(opts.folderPath, opts.fileName)
+      if (isImage && insertIntoGallery([url])) {
+        return
+      }
+      markdown = `${isImage ? '!' : ''}[${opts.title}](${url})`
       break
     }
     case 'page': {
@@ -1469,7 +1486,8 @@ function editBlockContent(node, pos) {
     overlayOpts: {
       editor: definition.contentEditor,
       block: definition,
-      params: { ...node.attrs.blockAttrs },
+      // -> A locked prop is the administrator's value, whatever the page says -- see EditorMarkdown
+      params: { ...node.attrs.blockAttrs, ...lockedValues(definition) },
       source: body.source,
       lang: body.lang,
       // -> The Markdown editor puts a line range here; nothing on this side needs one, since the
@@ -1568,12 +1586,42 @@ function insertFilesAsAssets(files) {
     notify({ type: 'warning', message: t('editor.pendingAssetsNotInSuggestions') })
     return
   }
-  const markup = files.map((file) => {
-    const blobUrl = editorStore.addPendingAsset(file)
-    const name = file.name ?? ''
-    return file.type?.startsWith('image/') ? `![${name}](${blobUrl})` : `[${name}](${blobUrl})`
-  })
-  insertMarkdown(markup.join('\n\n'), { block: true })
+  const added = files.map((file) => ({
+    name: file.name ?? '',
+    url: editorStore.addPendingAsset(file),
+    isImage: Boolean(file.type?.startsWith('image/'))
+  }))
+  // -> Into a gallery, the images go in as its list and anything else after them as usual
+  const images = added.filter((file) => file.isImage)
+  const others = insertIntoGallery(images.map((file) => file.url))
+    ? added.filter((file) => !file.isImage)
+    : added
+  if (others.length > 0) {
+    const markup = others.map((file) => `${file.isImage ? '!' : ''}[${file.name}](${file.url})`)
+    insertMarkdown(markup.join('\n\n'), { block: true })
+  }
+}
+
+/**
+ * Images into the gallery the caret is in, as the list of addresses it reads -- see
+ * `editor/visual/gallery.js`.
+ *
+ * @param {string[]} urls
+ * @returns {boolean} Whether the caret was in a gallery, and so whether they went in.
+ */
+function insertIntoGallery(urls) {
+  if (!editor || urls.length < 1) {
+    return false
+  }
+  const view = editor.view
+  const list = editor.parseFragment(urls.map((url) => `- ${url}`).join('\n')).firstChild
+  const tr = insertGalleryItems(view.state, list)
+  if (!tr) {
+    return false
+  }
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+  return true
 }
 
 function filesOf(transfer) {
@@ -1735,6 +1783,7 @@ onMounted(async () => {
   */
   const config = editorStore.editors.markdown ?? {}
   underlineEnabled.value = Boolean(config.underline)
+  mergeEnabled.value = Boolean(config.multimdTable)
 
   await loadSiteBlocks()
 
@@ -1742,6 +1791,7 @@ onMounted(async () => {
     mount: mountRef.value,
     content: pageStore.content,
     config,
+    blocks: siteBlocks,
     context: {
       pagePath: () => pageStore.path,
       pageExtensions: () => siteStore.pageExtensions,

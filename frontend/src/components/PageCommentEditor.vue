@@ -45,7 +45,6 @@
       <w-input
         ref="inputEl"
         type="textarea"
-        outlined
         hide-bottom-space
         :rows="rows"
         :model-value="modelValue"
@@ -79,7 +78,6 @@
     <div class="flex flex-wrap gap-2 pt-2" v-if="guest">
       <div class="flex-1" style="min-width: min(220px, 100%)">
         <w-input
-          outlined
           dense
           hide-bottom-space
           :model-value="authorName"
@@ -89,7 +87,6 @@
       </div>
       <div class="flex-1" style="min-width: min(220px, 100%)">
         <w-input
-          outlined
           dense
           type="email"
           :model-value="authorEmail"
@@ -277,6 +274,11 @@ function closeMentions() {
  * about the caret and the model does not carry one. The word has to start at the beginning of the
  * text or after a character that is not part of a word — the same rule the renderer matches by, so
  * that what completes here is what resolves there.
+ *
+ * What follows the `@` is wider than a handle: the server matches display names too, and a name may
+ * be in any script, so `@강` has to ask for 강하얀 even though only `@hayan_kang` is what gets
+ * inserted. Marks are letters' company here — a Devanagari or Thai vowel sign is one, and stopping
+ * at it would end the query one character in.
  */
 function mentionUnderCaret() {
   const el = inputEl.value?.el
@@ -284,7 +286,7 @@ function mentionUnderCaret() {
     return null
   }
   const upToCaret = props.modelValue.slice(0, el.selectionStart)
-  const match = /(?:^|[^\w@/])@([A-Za-z0-9_-]{0,32})$/.exec(upToCaret)
+  const match = /(?:^|[^\w@/])@([\p{L}\p{M}\p{N}_-]{0,32})$/u.exec(upToCaret)
   if (!match) {
     return null
   }
@@ -357,7 +359,9 @@ function pickMention(target) {
  * new line and not a submit.
  */
 function onKeydown(ev) {
-  if (state.mentions.length < 1) {
+  // -> While an IME is composing, Enter confirms the conversion and the arrows move through its
+  //    candidates; they are the IME's keys, not the menu's
+  if (state.mentions.length < 1 || ev.isComposing) {
     return
   }
   switch (ev.key) {

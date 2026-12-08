@@ -109,14 +109,15 @@ export class BlockPdfElement extends LitElement {
    */
   static definition = {
     block: 'pdf',
+    version: '1.0.0',
     name: 'PDF Viewer',
     description: 'Displays a PDF document in a viewer, page by page.',
     icon: 'pdf',
     props: [
       {
         name: 'src',
-        type: 'string',
-        url: true,
+        type: 'file',
+        accept: 'application/pdf',
         label: 'Document URL',
         hint: 'Path or URL of the PDF file to display.',
         required: true

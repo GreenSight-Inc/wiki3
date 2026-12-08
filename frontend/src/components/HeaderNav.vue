@@ -108,18 +108,32 @@
 
           <!-- USER BUTTON / DROPDOWN -->
           <account-menu v-if="userStore.authenticated" />
-          <w-btn
-            v-else
-            class="ml-4"
-            flat
-            rounded
-            icon="la:sign-in-alt"
-            color="white"
-            :label="$t(`common.actions.login`)"
-            :aria-label="$t(`common.actions.login`)"
-            to="/login"
-            padding="sm"
-            no-caps />
+          <template v-else>
+            <!-- -> A guest's own way to pick light or dark, which an account has inside the menu above.
+                    Kept in this browser until they sign in; see `userStore.saveAppearance` -->
+            <w-btn
+              class="ml-4"
+              flat
+              round
+              dense
+              :icon="appearanceIcon"
+              color="white"
+              :aria-label="appearanceLabel"
+              @click="cycleAppearance">
+              <w-tooltip>{{ appearanceLabel }}</w-tooltip>
+            </w-btn>
+            <w-btn
+              class="header-login-btn ml-4"
+              flat
+              rounded
+              icon="la:sign-in-alt"
+              color="white"
+              :label="$t(`common.actions.login`)"
+              :aria-label="$t(`common.actions.login`)"
+              :to="loginLocationFrom(route.fullPath)"
+              padding="sm"
+              no-caps />
+          </template>
         </template>
       </w-toolbar>
     </div>
@@ -144,8 +158,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import { useAppearanceCycle } from '@/composables/appearance'
+import { holdChromeWhile } from '@/composables/collapsingChrome'
 import { confirmDiscardUnsaved } from '@/composables/editorBuffer'
 import { useMinWidth } from '@/composables/screen'
+import { loginLocationFrom } from '@/helpers/loginRedirect'
 import { splitLocalePath } from '@/helpers/pagePaths'
 
 import { useCommonStore } from '@/stores/common'
@@ -187,6 +204,14 @@ const route = useRoute()
 
 const { t } = useI18n()
 
+// APPEARANCE
+
+const {
+  icon: appearanceIcon,
+  label: appearanceLabel,
+  cycle: cycleAppearance
+} = useAppearanceCycle()
+
 // REFS
 
 /** The phone search field, for the one thing this component does to it: focus it once it is down. */
@@ -196,6 +221,13 @@ const searchRow = ref(null)
 
 /** Whether the phone search row is down. Never consulted above the breakpoint. */
 const searchRowIsOpen = ref(false)
+
+/*
+  The header stays out while the row is down, page scrolled or not: the row and the suggestions under
+  it are part of this header, and collapsing it would take the field away while it is being typed into.
+  See `composables/collapsingChrome.js`.
+*/
+holdChromeWhile(() => searchRowIsOpen.value)
 
 // COMPUTED
 
@@ -333,6 +365,24 @@ function toggleSearchRow() {
 </script>
 
 <style scoped lang="scss">
+/*
+  A faint fill under Login, so its icon and label read as one pill rather than an icon followed by a
+  word -- the round icon buttons beside it have no label to hold together. White over the header, as
+  the label is, rather than the site's colours. Unlayered, so it beats the hover-tint utility `WBtn`
+  emits, which is why the hover step is restated here.
+*/
+.header-login-btn {
+  background-color: rgb(255 255 255 / 0.18);
+  // -> Round on the icon's side only; also beats `rounded`'s utility for being unlayered
+  border-radius: 28px 8px 8px 28px;
+}
+
+@media (hover: hover) {
+  .header-login-btn:hover {
+    background-color: rgb(255 255 255 / 0.26);
+  }
+}
+
 /*
   The site name, a step down on a phone: `text-h6` is 20px, which is a heading's size next to a 34px
   logo and two buttons on a 390px bar. Slight on purpose -- the title is still the first thing the bar

@@ -84,6 +84,14 @@ questions with two separate answers, and conflating them is the way to get this 
   longer. The redirect is cached for **half** the link's life, so a cached redirect can never outlive
   the URL in it.
 
+  **Ranges.** Streamed, `controllers/files.ts` honours a single `Range` (206 / 416, `If-Range`
+  against the ETag) for audio, video and PDF only (`RANGE_TYPE`), which is what lets a reader seek
+  in a video or open a long PDF at a page. Only those because they are never compressed: a range
+  counts the stored bytes, and a 200 that went out gzipped would not match a 206 cut from the
+  original. Only the disk cache reads just the bytes asked for. Storage modules hand back whole
+  files, so a range of a file the cache does not hold (larger than `files.cacheMaxSize`, or with the
+  cache turned off) reads all of it first.
+
   **A signed link carries none of the wiki's page rules** — it works for whoever holds it until it
   expires. That is what makes the store able to serve without asking the wiki, and it is why the
   expiry defaults to `5m`. When signing fails, the site's `storage.directAccessFallback` decides:
@@ -210,13 +218,31 @@ models rather than in the storage module:
   exactly one file — a target that tried each extension in turn would delete the attachment next door.
 
 **A target's `state` column is how it is behaving, not how it is configured.** `{ status: 'healthy' |
-'warning' | 'error', message, updatedAt }`, written only by `storage.recordState` as the model
+'warning' | 'error', message, updatedAt }`, written by `storage.recordState` as the model
 dispatches to a module, absent from `StorageTargetInput`, and reported by the Status card. `error` is
 a failure that was raised to whoever asked (a refused upload); `warning` is one that was swallowed
 because the request succeeded anyway (a page copy that could not be written). The last operation
 wins — a later success clears an earlier failure, which is what makes a full disk that gets emptied
 stop reporting itself without anybody dismissing anything. Nothing probes a target proactively, so a
 misconfigured one reads healthy until something is actually asked of it.
+
+- **Whatever calls a module records the outcome on that module's target.** The model's dispatch does
+  it for everything ordinary. `executeAction` records the action's outcome on the target that ran it
+  only, so an action that writes to *other* targets records their outcomes itself: `offloadUnchecked`
+  marks each destination `healthy` or `warning` as it writes to it. Skip this and a target stays stuck
+  on an old failure while every write to it succeeds. A read counts as a success only when bytes come
+  back, never when the answer is null, because null only says this target has no such file.
+- **A missing bucket is a failure, never a missing file.** Both answer 404, and each object store's
+  `isNotFound` tells them apart (S3 `NoSuchBucket`, Azure `ContainerNotFound`, GCS by the message,
+  the one place nothing better is offered) so that `get`, `copy` and `remove` throw for the bucket.
+  Read as a missing file, a deleted bucket would send every reader on to the next target and record
+  nothing. That is also why Azure's `copy` asks `getProperties` rather than `exists()`, and GCS's
+  `remove` does not pass `ignoreNotFound`: both treat any 404 as a missing file.
+- **A changed configuration starts the state over.** `updateTarget` writes the never-asked state a new
+  target is created with (`healthy`, no timestamp) when the stored config actually differs, which is
+  the one write of `state` outside `recordState`. The old outcome describes the old bucket or
+  credentials, not the new ones. The form sends the whole config back on every save, so the
+  comparison is what keeps an unrelated save from wiping a real error.
 
 **The git target is the disk target plus history and a remote.** Same tree, same helpers, and then:
 
@@ -227,7 +253,7 @@ misconfigured one reads healthy until something is actually asked of it.
   the wiki and the remote last agreed on is `storageSyncState`, recorded against the remote URL and
   branch it belongs to. A sync, on whichever instance runs it, `checkoutAt`s that commit (wiping
   whatever its own copy held, an interrupted rebase and a stale `index.lock` included), `replay`s the
-  queue as one commit per change with the original author and date, settles with the remote, pushes,
+  queue as one commit per change (or per batch, below) with the original author and date, settles with the remote, pushes,
   applies what came back, and only then drops the published rows and records the new commit, in one
   transaction. Rows are dropped by id, never by range, since ids are not handed out in commit order.
 - **One sync per target across the whole set.** `storage.exclusivelyFor` holds a session advisory lock
@@ -279,6 +305,15 @@ misconfigured one reads healthy until something is actually asked of it.
   drops what `isIgnoredPath` rules out, as Import Everything's `ls-tree` does — a dot folder would
   otherwise fail `folderNameFrom` and abort every sync after it, and a root dotfile would come in as
   an asset with its dot stripped. A rename across that line keeps only the visible side.
+- **A batch is one commit.** A change queued inside `storage.inBatch(id, …)` carries that `batchId`,
+  and `replay` stages a batch's files as they come up and commits them together, with a message
+  listing each file — so a run of Check and Fix Content that retags a hundred pages is one commit,
+  not a hundred. Somebody else's save falling in the middle is committed on its own with only its own
+  paths, unless it touches a file the open batch has staged, which closes the batch first. A batch has
+  no end marker, since it spans many requests: `settledChanges` counts it as finished once
+  `BATCH_SETTLE_MS` (two minutes) passes without a new change, and until then a sync publishes the
+  queue only up to the batch's first change. Publishing pauses for the length of a run; one abandoned
+  halfway lets go by itself.
 - **An empty commit is never made.** Most page saves do not change the stored form of the page (a
   re-publish, a tag reordered into the same order), and `commitPaths` checks `diff --cached` before
   committing so the history says what actually changed.

@@ -2,6 +2,37 @@ import type { FastifyInstance } from 'fastify'
 
 export async function registerSchemas(app: FastifyInstance): Promise<void> {
   /**
+   * BLOCK CONFIG
+   */
+  app.addSchema({
+    $id: 'BlockConfig',
+    type: 'object',
+    description:
+      "A site administrator's settings for the block's props, by prop name. Only the props that were changed or locked have an entry: `{}` is a block used exactly as its component declares it.",
+    additionalProperties: {
+      type: 'object',
+      required: ['value', 'locked'],
+      properties: {
+        /*
+          No `type`, deliberately. A list of three makes Ajv's strict mode warn at every boot, and
+          `anyOf` is worse: type coercion and the serializer both take its first branch, so `600` and
+          `false` came back as strings. The value is checked against its prop's own type by the model
+          (`normalizeConfig`), which is the only place that knows which of the three it should be.
+        */
+        value: {
+          description:
+            "A string, number or boolean, as the prop's type: what the editor starts the prop on when the block is inserted — or, when locked, the only value it may have. Empty stands for the block's own default."
+        },
+        locked: {
+          type: 'boolean',
+          description:
+            'Whether authors may change it. A locked value is written onto every element of the block when a page is rendered, replacing whatever the source gave it.'
+        }
+      }
+    }
+  })
+
+  /**
    * BLOCK
    */
   app.addSchema({
@@ -15,6 +46,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       block: {
         type: 'string',
         description: 'Element suffix — the block renders as `<block-{block}>`.'
+      },
+      version: {
+        type: 'string',
+        description:
+          "The block's version, `MAJOR.MINOR.PATCH`, as the installed code declares it: from the compiled manifest for a built-in block, which is always `1.0.0` since it ships with the wiki, and from the imported package for a custom one."
       },
       name: {
         type: 'string'
@@ -44,10 +80,12 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         description:
           "True for a block that sits in a line of text rather than on a line of its own — `:block-color[#ff6600]{…}` in markdown, `block-color:[#ff6600, …]` in AsciiDoc. What goes between the brackets is its value, kept as the element's text so a reader without the component still sees it; `template` is the value an editor starts it with."
       },
-      config: {
-        type: 'object',
-        additionalProperties: true
+      container: {
+        type: 'boolean',
+        description:
+          'True for a block whose body is always page content, edited in place — a tab, a spoiler, a list of steps — rather than a source the block reads. What an editor goes by when the body itself cannot say: an empty body, or one that is a single code block, reads the same as a source. False leaves the body to decide.'
       },
+      config: { $ref: 'BlockConfig#' },
       template: {
         type: 'string',
         description:
@@ -72,7 +110,7 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       urlAttributes: {
         type: 'array',
         description:
-          'Those of `attributes` that hold an address. A sanitizer refuses one whose scheme a link may not have, as it does for `href` and `src`.',
+          'Those of `attributes` that hold an address — every `file` prop, and any other the block flags. A sanitizer refuses one whose scheme a link may not have, as it does for `href` and `src`.',
         items: { type: 'string' }
       },
       props: {
@@ -88,8 +126,9 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
             },
             type: {
               type: 'string',
-              enum: ['string', 'number', 'boolean', 'select', 'icon'],
-              description: 'What kind of field to offer for it.'
+              enum: ['string', 'number', 'boolean', 'select', 'icon', 'file', 'page', 'folder'],
+              description:
+                'What kind of field to offer for it. `file` is the address of a file, offered with the file manager; it is always one of `urlAttributes`. `page` is the path of a page on this wiki, without a leading slash, offered with the file manager too, and `folder` the path of a folder, empty for the site root.'
             },
             label: {
               type: 'string'
@@ -99,6 +138,16 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
             },
             required: {
               type: 'boolean'
+            },
+            localeProp: {
+              type: 'string',
+              description:
+                "A `page` or `folder` prop only: the name of the block's prop that says which locale the page or folder is in. A pick fills it in too, left empty for one in the editing page's own locale."
+            },
+            accept: {
+              type: 'string',
+              description:
+                "A `file` prop only: what the file manager lets an author pick, as HTML's `accept` attribute writes it — MIME types, whole kinds (`image/*`) and extensions (`.cast`), comma-separated. Absent takes any file. A typed address is not held to it."
             },
             options: {
               type: 'array',

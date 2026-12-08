@@ -24,8 +24,8 @@ export type NotificationEventKind = (typeof NOTIFICATION_EVENT_KINDS)[number]
  * How an event came about, which a category may decline to fire for.
  *
  * `import` is anything adopted from outside — a storage target's import, a git pull, a backup being
- * restored. `bulk` is one action that removes many pages at once — a folder, a tag. `user` is
- * everything else: somebody doing one thing to one page.
+ * restored. `bulk` is one action over many pages at once — removing a folder or a tag, a run of
+ * Check and Fix Content. `user` is everything else: somebody doing one thing to one page.
  */
 export const EVENT_ORIGINS = ['user', 'import', 'bulk'] as const
 
@@ -43,7 +43,13 @@ export interface PageSnapshot {
   path: string
   locale: string
   tags: string[]
-  publishState: string
+  /**
+   * Whether the page was live when the event was written. Not given by the caller: `emit` reads it
+   * from the page row in the same INSERT, with `liveCondition`, so there is one definition of live —
+   * and a deletion, written before the row goes, still has a row to read it from. A page that was not
+   * live is told only to whoever may see it while it is not (`UNPUBLISHED_PERMISSIONS`).
+   */
+  isLive: boolean
   /**
    * What page rules are matched against for this page, when that is not the page itself: a page at
    * or under a feedback board is ruled as the board (`feedback.ruleRefFor`). Resolved when the event
@@ -51,6 +57,9 @@ export interface PageSnapshot {
    */
   ruleRef?: { path: string; tags: string[] }
 }
+
+/** A page as a model hands it to `emit`, which works out the rest. */
+export type EmittedPageSnapshot = Omit<PageSnapshot, 'isLive'>
 
 /**
  * What an event carries, beyond who and where.
@@ -159,10 +168,13 @@ export interface NotificationCategory {
    */
   recipients: (event: NotificationEvent, after: string | null) => AsyncIterable<string[]>
   /**
-   * The page permission a recipient must hold, at the time they are told, on the page the event is
-   * about. Null when being a candidate is itself the grant — a reviewer is named by the rule.
+   * The page permissions a recipient must hold, every one of them, at the time they are told, on the
+   * page the event is about. A comment category names `read:pages` beside `read:comments`, since a
+   * discussion quotes its page. Null only for an event about no page, where being a candidate is the
+   * whole grant. A category about a page always names at least `read:pages`: whatever made somebody a
+   * candidate — being named a reviewer included — is not leave to be told of a page they may not read.
    */
-  access: string | null
+  access: readonly string[] | null
   groupKey: (event: NotificationEvent) => string
   entry: (event: NotificationEvent) => NotificationEntry
 }

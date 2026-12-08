@@ -246,6 +246,7 @@ import { useI18n } from 'vue-i18n'
 
 import { ALIGNMENTS, buildTable, parseTable } from '@/helpers/markdownTable'
 
+import { useEditorStore } from '@/stores/editor'
 import { useSiteStore } from '@/stores/site'
 
 /**
@@ -265,6 +266,7 @@ import { useSiteStore } from '@/stores/site'
 
 // STORES
 
+const editorStore = useEditorStore()
 const siteStore = useSiteStore()
 
 // I18N
@@ -288,7 +290,8 @@ const ALIGN_ICONS = {
 const STYLE_CLASSES = [
   { value: 'table-vertical-middle', label: 'editor.tableEditor.styleVerticalMiddle' },
   { value: 'table-leading-col', label: 'editor.tableEditor.styleLeadingCol' },
-  { value: 'table-code-nohighlight', label: 'editor.tableEditor.styleCodeNoHighlight' }
+  { value: 'table-code-nohighlight', label: 'editor.tableEditor.styleCodeNoHighlight' },
+  { value: 'table-full-width', label: 'editor.tableEditor.styleFullWidth' }
 ]
 
 /* -> Spelled out rather than built from the value: a key assembled at runtime is invisible to the
@@ -344,8 +347,14 @@ const rowOffset = computed(() => (state.headerless ? 0 : 1))
 const bodyRows = computed(() => state.rows.slice(rowOffset.value))
 
 /* -> Written by `helpers/markdownTable`, which is also what read the table being edited: the two
-      directions have to agree, or reopening a table would reformat it */
-const markdown = computed(() => buildTable(state, { compact: state.compact }))
+      directions have to agree, or reopening a table would reformat it. The site's MultiMarkdown Table
+      option decides where the `{.class}` line can go without becoming a row */
+const markdown = computed(() =>
+  buildTable(state, {
+    compact: state.compact,
+    multimdTable: Boolean(editorStore.editors.markdown?.multimdTable)
+  })
+)
 
 const submitLabel = computed(() =>
   state.replace ? 'common.actions.update' : 'common.actions.insert'

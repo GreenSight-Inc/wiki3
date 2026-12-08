@@ -1,6 +1,8 @@
 import { validate as uuidValidate } from 'uuid'
 import { audit } from '../helpers/audit.ts'
 import { CustomError, isRedirectTarget, normalizePastedDestination } from '../helpers/common.ts'
+import { maintenanceForRequest, MAINTENANCE_MODES } from '../helpers/maintenance.ts'
+import type { MaintenanceMode } from '../helpers/maintenance.ts'
 import { detectImageMime, detectSvg, imageMimeTypes, svgMimeType } from '../helpers/images.ts'
 import { siteAssetKinds } from '../models/sites.ts'
 import type { SiteAssetKind } from '../models/sites.ts'
@@ -20,6 +22,8 @@ const SITE_CONFIG_KEYS = [
   'contentLicense',
   'footerExtra',
   'banner',
+  'maintenance',
+  'cookieConsent',
   'pageExtensions',
   'colorizeBrokenLinks',
   'logoText',
@@ -95,6 +99,7 @@ async function routes(app: FastifyInstance) {
     '/:siteIdorHostname',
     {
       config: {
+        maintenance: 'open',
         publicAccess: true
       },
       schema: {
@@ -154,7 +159,11 @@ async function routes(app: FastifyInstance) {
           isEnabled: site.isEnabled,
           comments: WIKI.models.comments.publicConfigFor(site.id),
           // -> Instance-wide, but drawn per page: whether a version an assistant wrote is marked
-          showAiBadge: WIKI.models.mcp.getConfig().showAiBadge
+          showAiBadge: WIKI.models.mcp.getConfig().showAiBadge,
+          // -> What the cookie consent banner offers a choice about
+          hasAnalytics: WIKI.models.analytics.servesTags(site.id),
+          // -> Whether this requester is held back by it, and its bypass list only for an admin
+          maintenance: maintenanceForRequest(req, site.id)
         }
       } else {
         return reply.notFound('Site does not exist.')
@@ -284,6 +293,8 @@ async function routes(app: FastifyInstance) {
       contentLicense?: string
       footerExtra?: string
       banner?: { isEnabled?: boolean; title?: string; content?: string }
+      maintenance?: { mode?: MaintenanceMode; bypassGroups?: string[] }
+      cookieConsent?: { isEnabled?: boolean; message?: string }
       pageExtensions?: string[]
       colorizeBrokenLinks?: boolean
       logoText?: boolean
@@ -296,13 +307,16 @@ async function routes(app: FastifyInstance) {
       features?: Record<string, any>
       navigation?: {
         addPagesToParentMenu?: boolean
+        addPagesPlacement?: 'alphabetical' | 'end'
         removePagesFromParentMenu?: boolean
         migrateLinksOnMove?: boolean
+        migrateLinksPlacement?: 'alphabetical' | 'end'
         updateLabelsOnRename?: boolean
         createFolderMenus?: boolean
         deleteOrphanedMenus?: boolean
         includeStorageOperations?: boolean
         showParentLink?: boolean
+        showFolderPages?: boolean
       }
       locales?: {
         primary?: string
@@ -365,6 +379,26 @@ async function routes(app: FastifyInstance) {
             },
             banner: {
               $ref: 'Site#/properties/banner'
+            },
+            // -> Not a `$ref` to the site's own: `isBypassed` is computed per request, never stored
+            maintenance: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                mode: {
+                  type: 'string',
+                  enum: [...MAINTENANCE_MODES]
+                },
+                bypassGroups: {
+                  type: 'array',
+                  maxItems: 100,
+                  uniqueItems: true,
+                  items: { type: 'string', format: 'uuid' }
+                }
+              }
+            },
+            cookieConsent: {
+              $ref: 'Site#/properties/cookieConsent'
             },
             pageExtensions: {
               type: 'array',
@@ -508,6 +542,45 @@ async function routes(app: FastifyInstance) {
         }
       }
 
+      // -> Maintenance mode, judged against what the site ends up with once the patch is merged
+      if (req.body.maintenance) {
+        const bypassGroups: string[] =
+          req.body.maintenance.bypassGroups ?? site.config.maintenance?.bypassGroups ?? []
+        if (req.body.maintenance.bypassGroups) {
+          // -> The guests group IS the anonymous visitor: letting it through is turning the mode off
+          //    for the public while it still reads as on
+          if (bypassGroups.includes(WIKI.data.systemIds.guestsGroupId)) {
+            throw new CustomError(
+              'siteUpdateMaintenanceGuests',
+              'The Guests group cannot bypass maintenance mode.'
+            )
+          }
+          const known = new Set((await WIKI.models.groups.getAllGroups()).map((g) => g.id))
+          const unknown = bypassGroups.filter((id) => !known.has(id))
+          if (unknown.length > 0) {
+            throw new CustomError('siteUpdateUnknownGroup', `No such group: ${unknown.join(', ')}`)
+          }
+        }
+        /*
+          Nobody may switch on a mode that holds THEM back. The site's settings are behind the mode
+          like everything else, so an administrator with `manage:sites` who is in none of the bypass
+          groups would be refused the very save that turns it off again, and only `manage:system`
+          could undo it.
+        */
+        const mode = req.body.maintenance.mode ?? site.config.maintenance?.mode ?? 'off'
+        const actor = WIKI.models.groups.actorForRequest(req)
+        if (
+          mode !== 'off' &&
+          !actor.permissions.includes('manage:system') &&
+          !bypassGroups.some((id) => actor.groupIds.includes(id))
+        ) {
+          throw new CustomError(
+            'siteUpdateMaintenanceLockout',
+            'Add one of your own groups to the maintenance bypass list first: otherwise this maintenance mode would also apply to you, and you could not turn it off again.'
+          )
+        }
+      }
+
       // -> Split the patch between real columns and the config JSONB blob
       const config: Record<string, any> = {}
       for (const key of SITE_CONFIG_KEYS) {
@@ -635,6 +708,76 @@ async function routes(app: FastifyInstance) {
         ok: true,
         message: 'Site theme updated successfully.'
       }
+    }
+  )
+
+  /**
+   * APPLY TOC DEPTH TO ALL PAGES
+   *
+   * The site default only reaches pages created after it is set, so this is how an administrator
+   * brings the existing ones in line. The depth is taken from the body rather than read from the
+   * stored default, so what is applied is what the confirmation showed, saved or not.
+   */
+  app.post<{ Params: { siteId: string }; Body: { min: number; max: number } }>(
+    '/:siteId/defaults/toc-depth/apply',
+    {
+      config: {
+        permissions: ['manage:sites']
+      },
+      schema: {
+        summary: 'Apply a ToC depth to every page of a site',
+        description:
+          "Sets the table of contents depth of every page in the site, overriding what each page had. Not a save: no version is recorded and no page's last-updated date moves. Edit-locked pages are left unchanged and counted in `skippedLocked`.",
+        tags: ['Sites'],
+        params: {
+          type: 'object',
+          properties: {
+            siteId: {
+              type: 'string',
+              format: 'uuid'
+            }
+          },
+          required: ['siteId']
+        },
+        body: {
+          type: 'object',
+          properties: {
+            min: { type: 'integer', minimum: 1, maximum: 6 },
+            max: { type: 'integer', minimum: 1, maximum: 6 }
+          },
+          required: ['min', 'max'],
+          additionalProperties: false
+        },
+        response: {
+          200: {
+            description: 'ToC depth applied',
+            type: 'object',
+            properties: {
+              ok: { type: 'boolean' },
+              updated: { type: 'integer' },
+              skippedLocked: { type: 'integer' }
+            }
+          }
+        }
+      }
+    },
+    async (req, reply) => {
+      const { min, max } = req.body
+      if (min > max) {
+        return reply.badRequest('The minimum depth cannot be greater than the maximum.')
+      }
+      const site = await WIKI.models.sites.getSiteById({ id: req.params.siteId })
+      if (!site) {
+        return reply.notFound('Site does not exist.')
+      }
+      const result = await WIKI.models.pages.applyTocDepth(req.params.siteId, { min, max })
+
+      await audit(req, 'admin', 'applySiteTocDepth', {
+        siteId: req.params.siteId,
+        updated: result.updated
+      })
+
+      return { ok: true, ...result }
     }
   )
 
@@ -784,7 +927,7 @@ async function routes(app: FastifyInstance) {
   /**
    * DELETE SITE
    */
-  app.delete<{ Params: { siteId: string } }>(
+  app.delete<{ Params: { siteId: string }; Querystring: { force?: boolean } }>(
     '/:siteId',
     {
       config: {
@@ -792,6 +935,8 @@ async function routes(app: FastifyInstance) {
       },
       schema: {
         summary: 'Delete a site',
+        description:
+          'A site still holding pages or assets is refused with 409, unless `force` is set — which takes `manage:system`, and deletes all of its content with it.',
         tags: ['Sites'],
         params: {
           type: 'object',
@@ -802,6 +947,17 @@ async function routes(app: FastifyInstance) {
             }
           },
           required: ['siteId']
+        },
+        querystring: {
+          type: 'object',
+          properties: {
+            force: {
+              type: 'boolean',
+              default: false,
+              description:
+                'Delete the site along with all of its content: pages, their history and comments, assets and the page tree. Requires `manage:system`.'
+            }
+          }
         },
         response: {
           204: {
@@ -814,14 +970,21 @@ async function routes(app: FastifyInstance) {
       // -> Read before it goes, so that the entry can say which site this was rather than only which
       //    id it had
       const doomed = await WIKI.models.sites.getSiteById({ id: req.params.siteId })
+      const force = req.query.force === true
+      // -> Deleting every page and file on a site is not a site setting, so `manage:sites` alone
+      //    does not buy it
+      if (force && !WIKI.models.groups.actorForRequest(req).permissions.includes('manage:system')) {
+        return reply.forbidden('Only an administrator with manage:system may force a site delete.')
+      }
       try {
         if ((await WIKI.models.sites.countSites()) <= 1) {
           reply.conflict('Cannot delete the last site. At least 1 site must exist at all times.')
-        } else if (await WIKI.models.sites.deleteSite(req.params.siteId)) {
+        } else if (await WIKI.models.sites.deleteSite(req.params.siteId, { force })) {
           await audit(req, 'admin', 'deleteSite', {
             siteId: req.params.siteId,
             hostname: doomed?.hostname ?? null,
-            title: doomed?.config?.title ?? null
+            title: doomed?.config?.title ?? null,
+            force
           })
           reply.code(204)
         } else {

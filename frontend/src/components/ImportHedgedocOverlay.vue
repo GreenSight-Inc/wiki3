@@ -28,7 +28,7 @@
         :value="state.progress"
         :aria-label="t('admin.utilities.hedgedocImport.progress')" />
     </w-header>
-    <w-page-container>
+    <w-page-container ref="pageContainer">
       <w-page class="p-4">
         <div class="grid grid-cols-12 gap-4 items-start">
           <!-- ----------------------- -->
@@ -48,7 +48,6 @@
                   }}</w-item-label>
                   <w-input
                     class="mt-2"
-                    outlined
                     dense
                     autocomplete="off"
                     spellcheck="false"
@@ -68,7 +67,6 @@
                   }}</w-item-label>
                   <w-input
                     class="mt-2"
-                    outlined
                     dense
                     type="textarea"
                     :rows="2"
@@ -93,7 +91,6 @@
                 </w-item-section>
                 <w-item-section side>
                   <w-select
-                    outlined
                     dense
                     emit-value
                     map-options
@@ -170,11 +167,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ProgressLog from '@/components/ProgressLog.vue'
 import { apiErrorMessage } from '@/helpers/apiError'
+import { scrollBehavior } from '@/helpers/motion'
 
 import { useAdminStore } from '@/stores/admin'
 
@@ -249,6 +247,18 @@ onBeforeUnmount(() => {
   controller?.abort()
 })
 
+/** The overlay's scrolling box -- `WPageContainer`, not the page inside it. */
+const pageContainer = ref(null)
+
+/**
+ * Back to the top of the overlay, where the progress bar and the start of the log are: the button
+ * that starts an import is at the bottom of the form, and a long form leaves both out of view, so
+ * the import would start without anything visibly happening.
+ */
+function scrollToTop() {
+  pageContainer.value?.$el?.scrollTo({ top: 0, behavior: scrollBehavior() })
+}
+
 /**
  * Run the import and follow it.
  *
@@ -258,6 +268,7 @@ onBeforeUnmount(() => {
  */
 async function startImport() {
   state.phase = 'running'
+  scrollToTop()
   state.progress = 0
   state.log = []
   addLog('info', t('admin.utilities.hedgedocImport.logStarted'))

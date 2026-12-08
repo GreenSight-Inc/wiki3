@@ -3,6 +3,7 @@ import {
   blockAsciidoc,
   blockAttributes,
   inlineAsciidocValue,
+  snippetAttributes,
   snippetText
 } from '@/helpers/blocks'
 
@@ -249,6 +250,49 @@ export function findBlockRegions(text) {
   )
 }
 
+/**
+ * The block whose body a line sits in, for the editor to write what it inserts there in the form that
+ * block reads -- an image dropped into a gallery is an address on a line, not an image.
+ *
+ * The innermost delimited block open at that line, by a stack: a delimiter line closes the block on top
+ * when it is that block's own delimiter and opens a new one otherwise, which is how AsciiDoc reads the
+ * alternation. `block` is null for a delimited block no `[block-…]` line names. The attribute line and
+ * both delimiters are not the body. `fenced` says the line is inside a verbatim block -- with a block
+ * open around it, a listing in that block's body, which hands the block its body exactly as written.
+ *
+ * @param {string} text The page source.
+ * @param {number} line 1-based.
+ * @returns {{ block: string|null, fenced: boolean } | null} Null outside every block's body.
+ */
+export function blockBodyAt(text, line) {
+  const lines = text.split('\n')
+  const open = []
+
+  for (const index of linesOutsideVerbatim(lines)) {
+    if (index >= line - 1) {
+      break
+    }
+    const delimiter = DELIMITER.exec(lines[index])?.[1]
+    if (!delimiter) {
+      continue
+    }
+    if (open.at(-1)?.delimiter === delimiter) {
+      open.pop()
+    } else {
+      const name = OPENING.exec(lines[index - 1] ?? '')?.[1].slice('block-'.length) ?? null
+      open.push({ block: name, delimiter })
+    }
+  }
+  if (open.length < 1) {
+    return null
+  }
+  const fenced = !isOutsideVerbatim(lines, line - 1)
+  if (!fenced && closes(lines[line - 1] ?? '', open.at(-1).delimiter)) {
+    return null
+  }
+  return { block: open.at(-1).block, fenced }
+}
+
 /** An attribute line up to the end of the block's name, which may be partly typed or not at all. */
 const OPENING_NAME = /^\[block-([a-z\d-]*)/
 
@@ -332,8 +376,9 @@ function inlineNameContext(source, column) {
  * A whole new block as a Monaco snippet: what picking a block from the name list writes, when the line
  * holds nothing else yet.
  *
- * The same markup as `blockAsciidoc` with somewhere to type. Each REQUIRED prop is written with an
- * empty value and a tab stop in it, and the caret ends up after them, before the closing bracket --
+ * The same markup as `blockAsciidoc` with somewhere to type. Each REQUIRED prop is written with a tab
+ * stop in it, and every prop the site's administrator set or locked as the picker would write it
+ * (`snippetAttributes`), and the caret ends up after them, before the closing bracket --
  * where a comma opens the list of the rest.
  *
  * An inline block is `block-x:[value]`, its starting value selected to be typed over, any required
@@ -347,15 +392,13 @@ function inlineNameContext(source, column) {
 export function blockSnippet(definition, context = {}) {
   if (context.inline) {
     const value = snippetText(inlineAsciidocValue(definition.template ?? ''))
-    const attributes = (definition.props ?? [])
-      .filter((prop) => prop.required)
-      .map((prop, index) => `, ${prop.name}="$${index + 2}"`)
+    const attributes = snippetAttributes(definition, 2, asciidocQuoteValue)
+      .map((attribute) => `, ${attribute}`)
       .join('')
     return `block-${definition.block}:[\${1:${value}}${attributes}]$0`
   }
-  const attributes = (definition.props ?? [])
-    .filter((prop) => prop.required)
-    .map((prop, index) => `, ${prop.name}="$${index + 1}"`)
+  const attributes = snippetAttributes(definition, 1, asciidocQuoteValue)
+    .map((attribute) => `, ${attribute}`)
     .join('')
   // -> Everything below the attribute line, which is the same whatever the attributes are
   const markup = blockAsciidoc(definition)

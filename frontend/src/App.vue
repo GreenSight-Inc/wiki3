@@ -1,15 +1,19 @@
 <template>
-  <router-view />
+  <!-- -> A site closed for maintenance shows its maintenance page in place of every screen but the login -->
+  <maintenance-page v-if="isClosed" />
+  <router-view v-else />
   <!-- Mounted once for the whole app; driven by composables/{notify,loading,dialog,pageProgress}.js -->
   <w-notifications />
   <w-loading-overlay />
   <page-progress-bar />
+  <!-- -> Not in the admin area, which is never served an analytics tag to consent to -->
+  <cookie-consent-banner v-if="siteStore.cookieConsent.isEnabled && !isAdminArea()" />
   <w-dialog-host />
   <component :is="DevQuickMenu" v-if="DevQuickMenu" />
 </template>
 
 <script setup>
-import { defineAsyncComponent, reactive, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -21,6 +25,7 @@ import { useDark } from '@/composables/dark'
 import { notify } from '@/composables/notify'
 import { pageProgress } from '@/composables/pageProgress'
 
+import MaintenancePage from '@/components/MaintenancePage.vue'
 import PageProgressBar from '@/components/PageProgressBar.vue'
 
 import WDialogHost from '@/components/shared/WDialogHost.vue'
@@ -48,6 +53,21 @@ import { useUserStore } from '@/stores/user'
 const DevQuickMenu = import.meta.env.DEV
   ? defineAsyncComponent(() => import('@/components/DevQuickMenu.vue'))
   : null
+
+// COOKIE CONSENT
+
+/*
+  The cookie consent banner, loaded only on a site that has it turned on, and never on the main
+  bundle's static import graph: cookie-notice filter lists block requests by file name, and a blocked
+  static import leaves the whole app on its loading screen (#8297). A blocked load here costs the
+  banner and nothing else — the loader settles on an empty component rather than an error.
+*/
+const CookieConsentBanner = defineAsyncComponent(() =>
+  import('@/components/CookieConsentBanner.vue').catch((err) => {
+    console.warn('Cookie consent banner could not be loaded:', err)
+    return { render: () => null }
+  })
+)
 
 // DARK MODE
 
@@ -82,10 +102,23 @@ const LOGOUT_NOTICE_KEY = 'wiki.logoutNotice'
 /** The router guard's latest `applyLocale`, which it does not wait on -- see `showLogoutNotice`. */
 let localeApplied = Promise.resolve()
 
+// COMPUTED
+
+/**
+ * Whether the site is closed to this reader (`restricted` maintenance, and not in a bypass group).
+ *
+ * The login screen stays reachable, since signing in is how a member of a bypass group gets let
+ * through -- the server keeps those routes open too (`config.maintenance` in `backend/types/fastify.d.ts`).
+ * Not until the bootstrap has answered, which is when the site's mode is first known.
+ */
+const isClosed = computed(
+  () => siteStore.effectiveMaintenance === 'restricted' && route.path !== '/login'
+)
+
 // WATCHERS
 
 watch(
-  () => [userStore.appearance, route.meta.forceDark === true],
+  () => [userStore.appearance, route.meta.forceDark === true, isClosed.value],
   () => {
     dark.set(wantsDark())
   }
@@ -105,7 +138,12 @@ watch(isAdminArea, () => {
 })
 
 watch(
-  () => [userStore.reduceMotion, userStore.underlineLinks, userStore.contentTextSize],
+  () => [
+    userStore.reduceMotion,
+    userStore.underlineLinks,
+    siteStore.theme.underlineLinks,
+    userStore.contentTextSize
+  ],
   applyAccessibility,
   { immediate: true }
 )
@@ -139,13 +177,18 @@ async function applyLocale(locale) {
 /*
   The reader's own accessibility settings (Profile -> Info), as classes on <body> -- the same element
   `body--dark` is on, and for the same reason: it is above everything, teleported dialogs and menus
-  included. What each class does is next to the styles it changes: `css/_animation.scss` for motion,
-  `css/_page-contents.scss` for links and text size.
+  included. Underlined links can also be turned on for every reader by the site's theme (Admin ->
+  Theme), which the reader's own setting cannot turn back off. What each class does is next to the
+  styles it changes: `css/_animation.scss` for motion, `css/_page-contents.scss` for links and text
+  size.
 */
 function applyAccessibility() {
   const classes = document.body.classList
   classes.toggle('body--reduce-motion', userStore.reduceMotion)
-  classes.toggle('body--underline-links', userStore.underlineLinks)
+  classes.toggle(
+    'body--underline-links',
+    userStore.underlineLinks || siteStore.theme.underlineLinks
+  )
   classes.toggle('body--text-large', userStore.contentTextSize === 'large')
   classes.toggle('body--text-larger', userStore.contentTextSize === 'larger')
 }
@@ -176,9 +219,10 @@ function isAdminPath(path) {
 /**
  * A route can pin the app dark whatever the reader or the site chose (`meta.forceDark`, the login
  * page) — and only for as long as it is open, since leaving it lands back here with the preference.
+ * The maintenance page pins it too: it is drawn over the login background like the login screen.
  */
 function wantsDark() {
-  if (route.meta.forceDark === true) {
+  if (route.meta.forceDark === true || isClosed.value) {
     return true
   }
   if (userStore.appearance === 'site') {
@@ -349,15 +393,15 @@ router.beforeEach(async (to, from) => {
     Where they were refused is what the login sends them back to afterwards, in place of the site's
     and the groups' login redirects -- see `helpers/loginRedirect.js`.
   */
-  if (
-    to.path === '/_error/unauthorized' &&
-    siteStore.auth.bypassUnauthorized &&
-    !userStore.authenticated
-  ) {
+  if (to.path === '/_error/unauthorized') {
     // -> Only a page the reader actually reached: a direct load of the error URL has none
     const refused =
       from.matched.length > 0 && !from.path.startsWith('/_error') ? from.fullPath : null
-    return { ...loginLocation(refused), replace: true }
+    if (siteStore.auth.bypassUnauthorized && !userStore.authenticated) {
+      return { ...loginLocation(refused), replace: true }
+    }
+    // -> Kept for the screen's own Login button, which is a login by choice -- see `ErrorGeneric`
+    commonStore.refusedPath = refused
   }
 
   /*
@@ -475,6 +519,17 @@ EVENT_BUS.on('logout', ({ redirect } = {}) => {
 
 EVENT_BUS.on('applyTheme', () => {
   applyTheme()
+})
+
+/*
+  A request the server refused because of the site's maintenance mode (`boot/api.js` reads its
+  header). The mode was switched on while this reader had the app open, or was changed: what it is
+  now is what the refusal named, so the app follows it -- the maintenance page for a closed site, the
+  banner for a read-only one -- without asking again. The page permissions already loaded still say
+  what they said, which is harmless: anything they offer is refused the same way.
+*/
+EVENT_BUS.on('maintenanceRefusal', (mode) => {
+  siteStore.$patch({ maintenance: { mode, isBypassed: false } })
 })
 
 /**

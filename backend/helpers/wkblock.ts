@@ -61,7 +61,23 @@ const BLOCK_KEY_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
  */
 const PROP_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
 
-const PROP_TYPES = new Set(['string', 'number', 'boolean', 'select', 'icon'])
+/**
+ * A block's version: semantic versioning, `MAJOR.MINOR.PATCH` with an optional pre-release and build
+ * suffix. The packager's build refuses a definition without one, with the same pattern.
+ */
+const VERSION_PATTERN =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+
+const PROP_TYPES = new Set([
+  'string',
+  'number',
+  'boolean',
+  'select',
+  'icon',
+  'file',
+  'page',
+  'folder'
+])
 
 interface PackageFileEntry {
   path: string
@@ -145,8 +161,18 @@ function readDefinition(raw: any, block: string): BlockDefinition {
     }
     return value
   }
+  if (
+    typeof raw.version !== 'string' ||
+    raw.version.length > 64 ||
+    !VERSION_PATTERN.test(raw.version)
+  ) {
+    refuse(
+      'The package\'s definition declares no usable "version" (such as 1.0.0). Packages built before blocks were versioned have to be packaged again.'
+    )
+  }
   const definition: BlockDefinition = {
     block,
+    version: raw.version,
     name: text(raw.name, 'name', 255),
     description: text(raw.description ?? '', 'description', 255),
     icon: text(raw.icon ?? '', 'icon', 255),
@@ -154,6 +180,9 @@ function readDefinition(raw: any, block: string): BlockDefinition {
   }
   if (raw.inline === true) {
     definition.inline = true
+  }
+  if (raw.container === true) {
+    definition.container = true
   }
   if (raw.template) {
     definition.template = text(raw.template, 'template', 8192)
@@ -167,6 +196,24 @@ function readDefinition(raw: any, block: string): BlockDefinition {
   return definition
 }
 
+/** One entry of a `file` prop's `accept`: a MIME type, a whole kind (`image/*`), or an extension. */
+const ACCEPT_TOKEN =
+  /^(?:\.[\p{L}\p{N}][\p{L}\p{N}.-]*|[a-z0-9][a-z0-9!#$&^_.+-]*\/(?:\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$/u
+
+/**
+ * A `file` prop's `accept`, trimmed and lowercased entry by entry, with anything that is not one of
+ * the three shapes dropped -- or empty when nothing is left, which the caller leaves off, so a list
+ * with nothing usable in it takes any file rather than none.
+ */
+function acceptList(raw: string): string {
+  return raw
+    .slice(0, 255)
+    .split(',')
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => ACCEPT_TOKEN.test(token))
+    .join(',')
+}
+
 function readProps(raw: any): BlockProp[] {
   if (raw === undefined || raw === null) {
     return []
@@ -174,7 +221,7 @@ function readProps(raw: any): BlockProp[] {
   if (!Array.isArray(raw) || raw.length > 64) {
     refuse('The package\'s definition declares an unusable "props" list.')
   }
-  return raw.map((prop: any) => {
+  const props: BlockProp[] = raw.map((prop: any) => {
     if (!prop || typeof prop !== 'object' || !PROP_NAME_PATTERN.test(prop.name ?? '')) {
       refuse(`"${prop?.name}" is not a usable prop name — it becomes an attribute on the block.`)
     }
@@ -196,6 +243,18 @@ function readProps(raw: any): BlockProp[] {
     if (prop.url === true) {
       checked.url = true
     }
+    if (
+      (prop.type === 'page' || prop.type === 'folder') &&
+      PROP_NAME_PATTERN.test(prop.localeProp ?? '')
+    ) {
+      checked.localeProp = prop.localeProp
+    }
+    if (prop.type === 'file' && typeof prop.accept === 'string') {
+      const accept = acceptList(prop.accept)
+      if (accept) {
+        checked.accept = accept
+      }
+    }
     if (['string', 'number', 'boolean'].includes(typeof prop.default)) {
       checked.default = prop.default
     }
@@ -210,6 +269,16 @@ function readProps(raw: any): BlockProp[] {
     }
     return checked
   })
+  // -> A `localeProp` names a prop of the same block that a pick writes into, or it is dropped
+  for (const prop of props) {
+    if (
+      prop.localeProp &&
+      (prop.localeProp === prop.name || !props.some((other) => other.name === prop.localeProp))
+    ) {
+      delete prop.localeProp
+    }
+  }
+  return props
 }
 
 /**

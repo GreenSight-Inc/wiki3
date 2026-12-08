@@ -3,6 +3,7 @@ import { and, count, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm'
 import {
   authentication as authenticationTable,
   groups as groupsTable,
+  sites as sitesTable,
   userGroups,
   users as usersTable
 } from '../db/schema.ts'
@@ -341,6 +342,20 @@ class Groups {
     WIKI.logger.info(`Loaded page rules for ${rows.length} groups [ OK ]`)
   }
 
+  /**
+   * Reload the page rules here, and tell every other instance of an HA set to do the same.
+   *
+   * Every page permission is decided against `rulesCache`, so an instance that never heard about a
+   * change goes on answering from the rules it loaded at boot — and which answer a reader gets depends
+   * on which instance the load balancer picked. Every write to a group's rules goes through here for
+   * that reason; `reloadCache` itself does not emit, or two instances would answer each other for
+   * ever — the same arrangement as `sites.reloadCacheEverywhere`.
+   */
+  async reloadCacheEverywhere(): Promise<void> {
+    await this.reloadCache()
+    WIKI.events.outbound.emit('reloadGroups')
+  }
+
   /** The pooled rules of a set of groups, which is what a permission is decided against. */
   rulesForGroups(groupIds: string[]): GroupRule[] {
     return groupIds.flatMap((id) => rulesCache[id] ?? [])
@@ -648,7 +663,7 @@ class Groups {
         isSystem: false
       })
       .returning({ id: groupsTable.id })
-    await this.reloadCache()
+    await this.reloadCacheEverywhere()
     return result[0].id
   }
 
@@ -764,7 +779,7 @@ class Groups {
         updatedAt: sql`now()`
       })
       .where(eq(groupsTable.id, id))
-    await this.reloadCache()
+    await this.reloadCacheEverywhere()
 
     if (patch.permissions && previous.length > 0) {
       const before = (previous[0]!.permissions ?? []) as string[]
@@ -853,6 +868,8 @@ class Groups {
    * The group is also taken out of every strategy's `autoEnrollGroups`, which is a uuid array that no
    * foreign key reaches. Left there, the id has no option in the strategy's Assign To picker to be
    * unselected by, and `authentication.validateStrategy` refuses every later save of that strategy.
+   * And out of every site's maintenance bypass list (`config.maintenance.bypassGroups`), for the same
+   * reason: the site update route refuses a bypass list naming a group that does not exist.
    *
    * @param id Group ID
    * @param req The request making the change, whose own session is kept
@@ -867,11 +884,25 @@ class Groups {
           autoEnrollGroups: sql`array_remove(${authenticationTable.autoEnrollGroups}, ${id}::uuid)`
         })
         .where(sql`${id}::uuid = ANY(${authenticationTable.autoEnrollGroups})`)
-      return tx.delete(groupsTable).where(eq(groupsTable.id, id))
+      const bypass = await tx
+        .update(sitesTable)
+        .set({
+          config: sql`jsonb_set(${sitesTable.config}, '{maintenance,bypassGroups}', (
+            SELECT coalesce(jsonb_agg(g), '[]'::jsonb)
+            FROM jsonb_array_elements(${sitesTable.config} -> 'maintenance' -> 'bypassGroups') AS g
+            WHERE g <> to_jsonb(${id}::text)
+          ))`
+        })
+        .where(sql`${sitesTable.config} -> 'maintenance' -> 'bypassGroups' ? ${id}::text`)
+      const deleted = await tx.delete(groupsTable).where(eq(groupsTable.id, id))
+      return { deleted, sitesChanged: (bypass.rowCount ?? 0) > 0 }
     })
-    await this.reloadCache()
+    if (result.sitesChanged) {
+      await WIKI.models.sites.reloadCacheEverywhere()
+    }
+    await this.reloadCacheEverywhere()
     await WIKI.models.sessions.refreshAccess(members, req)
-    return (result.rowCount ?? 0) > 0
+    return (result.deleted.rowCount ?? 0) > 0
   }
 
   /**

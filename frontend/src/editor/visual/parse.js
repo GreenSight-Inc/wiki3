@@ -109,6 +109,11 @@ function retype(tok, fields) {
  * hold in the light DOM precisely because it is the article's content and has to be drawn by the
  * article's stylesheet.
  *
+ * The rule only decides for a block that does not say. One whose definition declares `container` is
+ * a container regardless of what its body is, because the body cannot always tell: an emptied tab
+ * writes nothing between its fences, and a spoiler holding just a code block is one fenced source.
+ * Judged here, both came back from a save as atoms with nowhere to type.
+ *
  * @param {object[]} body The tokens between the opening and closing fences.
  */
 function bodyIsContent(body) {
@@ -130,12 +135,22 @@ function blockBody(lines, map) {
     .replace(/\s+$/, '')
 }
 
-/** A token's attribute list as a plain object, for the block attributes MDC puts on the open token. */
+/**
+ * The source lines the renderer stamps on every block token for the preview's scroll sync (its
+ * `source_lines` rule), which are not the author's to keep.
+ */
+const SOURCE_LINE_ATTRS = ['data-line', 'data-line-end']
+
+/**
+ * A token's attribute list as a plain object, for the block attributes MDC puts on the open token.
+ *
+ * Without the renderer's line stamps, which share the token with what the author wrote: kept, every
+ * save of a page wrote them into each block's `{…}` as if the author had, with the numbers of the
+ * lines it was parsed from.
+ */
 function attrObject(attrs) {
-  if (!attrs || attrs.length === 0) {
-    return null
-  }
-  return Object.fromEntries(attrs)
+  const own = (attrs ?? []).filter(([name]) => !SOURCE_LINE_ATTRS.includes(name))
+  return own.length > 0 ? Object.fromEntries(own) : null
 }
 
 /**
@@ -210,6 +225,16 @@ function normalizeInline(children, config) {
       `renderers/markdown.js` that keeps MDC's inline span off that marker, without which it silently
       sliced nothing and left the marker in the page.
     */
+    /*
+      A `<br>` the author wrote is a line break, and is drawn and edited as one rather than as a raw
+      chip. It is the only way a pipe table can hold a break at all -- a table row is one line -- so
+      it is also what the serialiser writes for a break inside a cell, and what it reads back as.
+    */
+    if (tok.type === 'html_inline' && /^<br\s*\/?>$/i.test(tok.content)) {
+      out.push(retype(tok, { type: 'md_html_break' }))
+      continue
+    }
+
     if (tok.type === 'html_inline' && tok.content.includes('task-list-item-checkbox')) {
       const next = children[i + 1]
       if (next?.type === 'text') {
@@ -234,8 +259,10 @@ function normalizeInline(children, config) {
  * blocks all arrive as `mdc_block_open`, whatever component they name), a token that has to be
  * dropped because the schema models it as an attribute, or content that has to be recovered from the
  * source because the tokens no longer hold it.
+ *
+ * @param {Set<string>} containers The blocks that declare their body page content — see `bodyIsContent`.
  */
-function normalize(tokens, source, config) {
+function normalize(tokens, source, config, containers) {
   const lines = source.split('\n')
   const out = []
 
@@ -264,9 +291,9 @@ function normalize(tokens, source, config) {
         }
         const name = tok.tag.replace(/^block-/, '')
         const blockAttrs = attrObject(tok.attrs)
-        if (bodyIsContent(tokens.slice(i + 1, end))) {
+        if (containers.has(name) || bodyIsContent(tokens.slice(i + 1, end))) {
           out.push(token('mdc_container_open', { meta: { name, blockAttrs } }))
-          out.push(...normalize(tokens.slice(i + 1, end), source, config))
+          out.push(...normalize(tokens.slice(i + 1, end), source, config, containers))
           out.push(token('mdc_container_close'))
         } else {
           out.push(
@@ -482,10 +509,10 @@ const tokenSpecs = {
   dt: { block: 'definition_term' },
   dd: { block: 'definition_description' },
 
-  table: { block: 'table' },
+  table: { block: 'table', getAttrs: (tok) => ({ mdAttrs: readMdAttrs(tok) }) },
   tr: { block: 'table_row' },
-  th: { block: 'table_header', getAttrs: (tok) => ({ align: alignOf(tok) }) },
-  td: { block: 'table_cell', getAttrs: (tok) => ({ align: alignOf(tok) }) },
+  th: { block: 'table_header', getAttrs: cellAttrs },
+  td: { block: 'table_cell', getAttrs: cellAttrs },
 
   mdc_container: {
     block: 'block_container',
@@ -533,6 +560,10 @@ const tokenSpecs = {
   },
   hardbreak: { node: 'hard_break', getAttrs: () => ({ markup: 'hard' }) },
   softbreak: { node: 'hard_break', getAttrs: () => ({ markup: 'soft' }) },
+  md_html_break: {
+    node: 'hard_break',
+    getAttrs: (tok) => ({ markup: 'html', source: tok.content })
+  },
   emoji: {
     node: 'emoji',
     getAttrs: (tok) => ({ shortcode: tok.markup, char: tok.content })
@@ -626,14 +657,34 @@ function alignOf(tok) {
 }
 
 /**
+ * A cell's attributes: its alignment, and the merge `markdown-it-multimd-table` read off `||` and
+ * `^^`.
+ *
+ * The plugin writes no token for a cell a span covers, which is exactly how `prosemirror-tables`
+ * models a merge -- so carrying the two numbers across is all it takes. Without them every hand-written
+ * merge came in as a short row, which the table plugin then padded out with an empty cell, and the
+ * next save wrote that grid back with the merge gone.
+ */
+function cellAttrs(tok) {
+  return {
+    align: alignOf(tok),
+    colspan: Number(tok.attrGet('colspan') ?? 1),
+    rowspan: Number(tok.attrGet('rowspan') ?? 1)
+  }
+}
+
+/**
  * A parser bound to one site's markdown configuration.
  *
  * @param {import('@/renderers/markdown').MarkdownRenderer} renderer The renderer the editor previews
  *        with. Its markdown-it instance is the tokenizer, which is the whole point.
  * @param {object} config The site's markdown editor config, for the handful of settings that change
  *        what a token MEANS rather than how it is drawn — `underline` being the one that matters.
+ * @param {object[]} [blocks] The site's blocks, as `sites/:siteId/blocks` lists them, for which of them
+ *        declare `container` — see `bodyIsContent`. Without them every block is judged by its body.
  */
-export function createParser(renderer, config = {}) {
+export function createParser(renderer, config = {}, blocks = []) {
+  const containers = new Set(blocks.filter((block) => block.container).map((block) => block.block))
   const md = renderer.md
 
   /*
@@ -646,7 +697,7 @@ export function createParser(renderer, config = {}) {
       const tokens = md.parse(text, env)
       const lines = text.split('\n')
       markAlertCloses(tokens, lines)
-      const normalized = normalize(tokens, text, config)
+      const normalized = normalize(tokens, text, config, containers)
       /*
         The abbreviation definitions, appended as nodes of their own. They are recovered from the
         source because the plugin leaves no token behind — see the note at the top of this file — and

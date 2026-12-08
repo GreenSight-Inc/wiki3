@@ -82,13 +82,14 @@ export class BlockIndexElement extends LitElement {
    */
   static definition = {
     block: 'index',
+    version: '1.0.0',
     name: 'Index',
     description: 'Displays a list of pages contained in a folder.',
     icon: 'index',
     props: [
       {
         name: 'path',
-        type: 'string',
+        type: 'folder',
         label: 'Path',
         hint: 'Folder to list pages from, without a leading slash. Empty means the site root.'
       },

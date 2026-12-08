@@ -37,6 +37,7 @@ declare module 'fastify' {
       cvd?: string
       reduceMotion?: boolean
       underlineLinks?: boolean
+      collapseHeaderOnScroll?: boolean
       contentTextSize?: string
     }
     /** Flattened, de-duplicated permissions of every group the user belongs to. */
@@ -73,6 +74,11 @@ declare module 'fastify' {
       codeVerifier: string
       /** Where to send the browser once it is logged in. */
       redirect: string
+      /**
+       * The page the login was made from by choice, sent back to only when the login redirect
+       * settings come to the home page.
+       */
+      from: string
       /** When this flow was started, as an ISO instant, so that a stale one can be refused. */
       startedAt: string
     }
@@ -116,5 +122,16 @@ declare module 'fastify' {
      * every token without anybody having to remember to close it.
      */
     scope?: RouteScope
+    /**
+     * What the site's maintenance mode makes of this route, checked by the maintenance hook in
+     * `index.ts` (see `helpers/maintenance.ts`). Absent, a route is refused by `restricted`, and by
+     * `readonly` too unless it is a GET or HEAD.
+     *
+     * - `open` — reachable in every mode, by everybody: what signing in goes through, and what the app
+     *   needs to draw the maintenance page and the login screen.
+     * - `read` — a POST or PUT that changes nothing, which `readonly` lets through like a GET.
+     *   `restricted` still refuses it.
+     */
+    maintenance?: 'open' | 'read'
   }
 }

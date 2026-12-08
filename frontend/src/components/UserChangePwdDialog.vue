@@ -11,7 +11,6 @@
           <w-item-section>
             <w-input
               v-model="state.userPassword"
-              outlined
               dense
               :rules="userPasswordValidation"
               hide-bottom-space
@@ -19,14 +18,11 @@
               lazy-rules="ondemand"
               autofocus>
               <template #append>
-                <div class="flex flex-nowrap items-center">
-                  <w-badge :color="passwordStrength.color" :label="passwordStrength.label" />
-                  <w-separator vertical class="mx-2 self-stretch" />
-                  <w-btn flat dense padding="none xs" color="brown" @click="randomizePassword">
-                    <w-icon name="la:dice-d6" />
-                    <div class="pl-1 text-caption"><strong>Generate</strong></div>
-                  </w-btn>
-                </div>
+                <w-badge :color="passwordStrength.color" :label="passwordStrength.label" />
+                <w-field-cap
+                  icon="la:dice-d6"
+                  :label="t(`common.actions.generate`)"
+                  @click="randomizePassword" />
               </template>
             </w-input>
           </w-item-section>
@@ -79,7 +75,7 @@ import { useI18n } from 'vue-i18n'
 
 import { dialogComponentEmits, useDialogComponent } from '@/composables/dialog'
 import { notify } from '@/composables/notify'
-import { apiErrorMessage } from '@/helpers/apiError'
+import { apiErrorMessage, apiFailureMessage } from '@/helpers/apiError'
 import { computed, reactive, ref } from 'vue'
 
 // PROPS
@@ -101,7 +97,7 @@ const { dialogVisible, onDialogHide, onDialogOK, onDialogCancel } = useDialogCom
 
 // I18N
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // DATA
 
@@ -183,7 +179,12 @@ async function save() {
     }).json()
     if (!resp?.ok) {
       throw new Error(
-        t(`admin.users.${resp?.error}`, resp?.message || 'An unexpected error occured.')
+        apiFailureMessage(resp, {
+          t,
+          te,
+          prefix: 'admin.users',
+          fallback: 'An unexpected error occured.'
+        })
       )
     }
     notify({

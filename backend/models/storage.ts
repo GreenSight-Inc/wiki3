@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { load } from 'js-yaml'
 import { and, asc, desc, eq, getTableColumns, inArray, lt } from 'drizzle-orm'
+import { isEqual } from 'es-toolkit/predicate'
 import {
   CustomError,
   dataPathRoot,
@@ -33,6 +34,9 @@ const DB_MODULE = 'db'
 
 /** The target an import in progress is reading from. See `Storage.importingFrom`. */
 const importSource = new AsyncLocalStorage<string>()
+
+/** The batch the changes being made belong to. See `Storage.inBatch`. */
+const batchScope = new AsyncLocalStorage<string>()
 
 /**
  * The first half of every per-target advisory lock (`exclusivelyFor`), the target's id hashed being
@@ -471,6 +475,8 @@ export interface StorageQueuedChange extends Omit<StorageOutboxChange, 'data'> {
   previousLabel: string | null
   message: string | null
   actorId: string | null
+  /** The batch it was made in, if any — see `Storage.inBatch`. */
+  batchId: string | null
   createdAt: Date
 }
 
@@ -1144,6 +1150,17 @@ class Storage {
     }
     if (patch.config !== undefined) {
       values.config = this.buildConfig(target.module, patch.config, target.config)
+      // -> The recorded state is how the OLD configuration behaved, and says nothing about the new
+      //    one — a bucket that did not exist goes on reading as an error after it has been fixed. So a
+      //    changed configuration starts over as a new target does, with nothing asked of it yet.
+      //    Compared because the whole form is sent back on any save, configuration changed or not.
+      if (!isEqual(values.config, target.config)) {
+        values.state = {
+          status: 'healthy',
+          message: '',
+          updatedAt: null
+        } satisfies StorageTargetState
+      }
     }
     if (Object.keys(values).length < 1) {
       return false
@@ -1464,6 +1481,22 @@ class Storage {
     return importSource.getStore() !== undefined
   }
 
+  /**
+   * Run work whose changes belong together, so that a target with history records them as one.
+   *
+   * A run of Check and Fix Content edits a page at a time, each through an ordinary save, and each
+   * save queues a change of its own — so retagging a hundred pages would otherwise be a hundred
+   * commits saying the same thing. Every change queued inside this scope carries `batchId`, and the
+   * git target's sync commits a batch as one (see `replay` there). The batch may span many requests:
+   * the same id handed to each of them is what makes them one.
+   *
+   * A scope rather than a parameter, for the reason `importingFrom` is one: the queueing happens
+   * several models away, under `updatePage`, which has no reason to know.
+   */
+  inBatch<T>(batchId: string, work: () => Promise<T>): Promise<T> {
+    return batchScope.run(batchId, work)
+  }
+
   /** Whether this target is the one an import in progress is reading from. */
   private isImportSource(target: StorageTarget): boolean {
     return importSource.getStore() === target.id
@@ -1585,6 +1618,9 @@ class Storage {
       try {
         const data = await mod.getAsset(target, ref)
         if (data) {
+          // -> Only bytes coming back count as a success, never a null answer: the object stores
+          //    read any 404 as a missing file, and a bucket that does not exist answers 404 too
+          await this.recordState(target, 'healthy')
           if (index > 0) {
             WIKI.logger.debug(
               `Asset ${ref.id} was not on the delivery source and was read from ${target.title}.`
@@ -1890,7 +1926,9 @@ class Storage {
    * instance can see. See `storageOutbox` in the schema.
    */
   async queueChange(target: StorageTarget, change: StorageOutboxChange): Promise<void> {
-    await WIKI.db.insert(storageOutboxTable).values({ ...change, targetId: target.id })
+    await WIKI.db
+      .insert(storageOutboxTable)
+      .values({ ...change, targetId: target.id, batchId: batchScope.getStore() ?? null })
   }
 
   /**

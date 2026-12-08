@@ -23,13 +23,15 @@ export class BlockIncludeElement extends LitElement {
    */
   static definition = {
     block: 'include',
+    version: '1.0.0',
     name: 'Include',
     description: 'Transclude the contents of another page inside this one.',
     icon: 'duplicate',
     props: [
       {
         name: 'path',
-        type: 'string',
+        type: 'page',
+        localeProp: 'locale',
         label: 'Page Path',
         hint: 'Path of the page to include, without a leading slash.',
         required: true

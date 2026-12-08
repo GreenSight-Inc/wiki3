@@ -23,10 +23,11 @@ path in silence.
   `/_icons/<prefix>/<name>.svg`). Public and cached hard — see [Icons](../.claude/rules/icons.md). `blocks.ts` serves
   compiled blocks under `/_blocks`, from the built tree or from an imported package depending on the
   block and the site — see [Distributing a block](../.claude/rules/distributing-blocks.md).
-  `rootFiles.ts` is the exception that registers at the root rather than under a prefix: `robots.txt`
-  and `sitemap.xml`, the two names in `RESERVED_ROOT_FILES` a crawler asks for by convention, both
-  driven by the site's **General → SEO** settings. The sitemap lists what the GUESTS group may read
-  and nothing else.
+  `rootFiles.ts` is the exception that registers at the root rather than under a prefix: `robots.txt`,
+  `sitemap.xml` and `favicon.ico`, the names in `RESERVED_ROOT_FILES` a crawler asks for by
+  convention. The first two are driven by the site's **General → SEO** settings, and the sitemap
+  lists what the GUESTS group may read and nothing else; `favicon.ico` is the site's uploaded favicon
+  (the same bytes as `/_site/current/favicon`), or the built-in one while none is uploaded.
 - `mcp/` — the Model Context Protocol server's protocol layer and tools, served by `controllers/mcp.ts`
   at `/_mcp`. See [MCP server](../.claude/rules/mcp.md).
 - `core/` — long-lived singletons: `config.ts` (yml + db-backed settings), `db.ts` (pg pool, Drizzle
@@ -169,7 +170,11 @@ Conventions established during the conversion, worth following in new code:
   does** — `npm run db-generate -- --name=comment-handles`, kebab-case, one or two terms. The script
   carries `--name=scarlett` (the branch name) as its default and a later `--name` on the command line
   overrides it, so leaving it off files the change as another `…_scarlett` directory that says nothing
-  about it.
+  about it. **A data migration (`-- --custom`) is created empty, and a running `npm run dev` applies
+  it the instant it appears** — nodemon restarts on the new file and the boot migrates — so the dev
+  database records it as done with nothing in it, and never runs the SQL written into it afterwards.
+  Stop the dev server before generating one, or write its SQL into that database by hand once it is
+  filled in.
 - **A module prop marked `sensitive` is write-only.** A route answering with a module's stored config
   runs it through `maskSensitiveProps` (`helpers/common.ts`) first, which replaces every non-empty
   sensitive value with `SENSITIVE_MASK`; the client posts the whole configuration back, and

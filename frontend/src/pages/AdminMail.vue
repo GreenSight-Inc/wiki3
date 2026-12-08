@@ -58,7 +58,6 @@
             </w-item-section>
             <w-item-section>
               <w-input
-                outlined
                 v-model="state.config.senderName"
                 dense
                 hide-bottom-space
@@ -74,7 +73,6 @@
             </w-item-section>
             <w-item-section>
               <w-input
-                outlined
                 v-model="state.config.senderEmail"
                 dense
                 :aria-label="t(`admin.mail.senderEmail`)" />
@@ -89,7 +87,6 @@
             </w-item-section>
             <w-item-section>
               <w-input
-                outlined
                 v-model="state.config.defaultBaseURL"
                 dense
                 placeholder="https://wiki.example.com"
@@ -110,7 +107,6 @@
             </w-item-section>
             <w-item-section>
               <w-input
-                outlined
                 v-model="state.config.host"
                 dense
                 no-autofill
@@ -127,7 +123,6 @@
             </w-item-section>
             <w-item-section style="flex: 0 0 120px">
               <w-input
-                outlined
                 v-model="state.config.port"
                 dense
                 no-autofill
@@ -160,41 +155,149 @@
           </w-item>
           <w-separator class="my-2" inset />
           <w-item>
-            <blueprint-icon icon="test-account" />
+            <blueprint-icon icon="access" />
             <w-item-section>
-              <w-item-label>{{ t(`admin.mail.smtpUser`) }}</w-item-label>
-              <w-item-label caption>{{ t(`admin.mail.smtpUserHint`) }}</w-item-label>
+              <w-item-label>{{ t(`admin.mail.smtpAuth`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.mail.smtpAuthHint`) }}</w-item-label>
             </w-item-section>
             <w-item-section>
-              <w-input
-                outlined
-                v-model="state.config.user"
+              <w-select
+                :model-value="state.config.authType"
+                :options="authTypeOptions"
+                emit-value
+                map-options
                 dense
-                no-autofill
-                :aria-label="t(`admin.mail.smtpUser`)" />
+                hide-bottom-space
+                :aria-label="t(`admin.mail.smtpAuth`)"
+                @update:model-value="setAuthType" />
             </w-item-section>
           </w-item>
           <w-separator class="my-2" inset />
           <w-item>
-            <blueprint-icon icon="password" />
+            <blueprint-icon icon="test-account" />
             <w-item-section>
-              <w-item-label>{{ t(`admin.mail.smtpPwd`) }}</w-item-label>
-              <w-item-label caption>{{ t(`admin.mail.smtpPwdHint`) }}</w-item-label>
+              <w-item-label>{{
+                t(isOAuth ? `admin.mail.oauthMailbox` : `admin.mail.smtpUser`)
+              }}</w-item-label>
+              <w-item-label caption>{{
+                t(isOAuth ? `admin.mail.oauthMailboxHint` : `admin.mail.smtpUserHint`)
+              }}</w-item-label>
             </w-item-section>
             <w-item-section>
-              <!-- -> Masked, with WInput's own reveal toggle: what arrives from the server is a mask
-                      rather than the password, so the only value ever readable here is one the
-                      operator is typing at that moment and may want to check -->
               <w-input
-                outlined
-                v-model="state.config.pass"
+                v-model="state.config.user"
                 dense
-                type="password"
-                revealable
                 no-autofill
-                :aria-label="t(`admin.mail.smtpPwd`)" />
+                :placeholder="isOAuth ? state.config.senderEmail : undefined"
+                :aria-label="t(isOAuth ? `admin.mail.oauthMailbox` : `admin.mail.smtpUser`)" />
             </w-item-section>
           </w-item>
+          <template v-if="state.config.authType === 'microsoft'">
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="microsoft" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.msTenantId`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.msTenantIdHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <w-input
+                  v-model="state.config.msTenantId"
+                  dense
+                  no-autofill
+                  :aria-label="t(`admin.mail.msTenantId`)" />
+              </w-item-section>
+            </w-item>
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="key" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.msClientId`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.msClientIdHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <w-input
+                  v-model="state.config.msClientId"
+                  dense
+                  no-autofill
+                  :aria-label="t(`admin.mail.msClientId`)" />
+              </w-item-section>
+            </w-item>
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="password" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.msClientSecret`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.msClientSecretHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <!-- -> Arrives masked, as the password does; see below -->
+                <w-input
+                  v-model="state.config.msClientSecret"
+                  dense
+                  type="password"
+                  revealable
+                  no-autofill
+                  :aria-label="t(`admin.mail.msClientSecret`)" />
+              </w-item-section>
+            </w-item>
+          </template>
+          <template v-else-if="state.config.authType === 'google'">
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="google" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.googleServiceAccount`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.googleServiceAccountHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <w-input
+                  v-model="state.config.googleServiceAccount"
+                  dense
+                  no-autofill
+                  :aria-label="t(`admin.mail.googleServiceAccount`)" />
+              </w-item-section>
+            </w-item>
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="grand-master-key" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.googlePrivateKey`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.googlePrivateKeyHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <!-- -> Arrives masked like the password; the mask posted back keeps the stored key -->
+                <w-input
+                  v-model="state.config.googlePrivateKey"
+                  dense
+                  no-autofill
+                  :aria-label="t(`admin.mail.googlePrivateKey`)"
+                  type="textarea" />
+              </w-item-section>
+            </w-item>
+          </template>
+          <template v-else>
+            <w-separator class="my-2" inset />
+            <w-item>
+              <blueprint-icon icon="password" />
+              <w-item-section>
+                <w-item-label>{{ t(`admin.mail.smtpPwd`) }}</w-item-label>
+                <w-item-label caption>{{ t(`admin.mail.smtpPwdHint`) }}</w-item-label>
+              </w-item-section>
+              <w-item-section>
+                <!-- -> Masked, with WInput's own reveal toggle: what arrives from the server is a mask
+                        rather than the password, so the only value ever readable here is one the
+                        operator is typing at that moment and may want to check -->
+                <w-input
+                  v-model="state.config.pass"
+                  dense
+                  type="password"
+                  revealable
+                  no-autofill
+                  :aria-label="t(`admin.mail.smtpPwd`)" />
+              </w-item-section>
+            </w-item>
+          </template>
           <w-separator class="my-2" inset />
           <w-item>
             <blueprint-icon icon="server" />
@@ -204,7 +307,6 @@
             </w-item-section>
             <w-item-section>
               <w-input
-                outlined
                 v-model="state.config.name"
                 dense
                 no-autofill
@@ -252,7 +354,6 @@
               </w-item-section>
               <w-item-section>
                 <w-input
-                  outlined
                   v-model="state.config.dkimDomainName"
                   dense
                   :aria-label="t(`admin.mail.dkimDomainName`)" />
@@ -267,7 +368,6 @@
               </w-item-section>
               <w-item-section>
                 <w-input
-                  outlined
                   v-model="state.config.dkimKeySelector"
                   dense
                   :aria-label="t(`admin.mail.dkimKeySelector`)" />
@@ -281,8 +381,8 @@
                 <w-item-label caption>{{ t(`admin.mail.dkimPrivateKeyHint`) }}</w-item-label>
               </w-item-section>
               <w-item-section>
+                <!-- -> Arrives masked like the password; the mask posted back keeps the stored key -->
                 <w-input
-                  outlined
                   v-model="state.config.dkimPrivateKey"
                   dense
                   no-autofill
@@ -306,7 +406,6 @@
               <w-item-label caption>{{ t(`admin.mail.testRecipientHint`) }}</w-item-label>
               <w-input
                 class="mt-4"
-                outlined
                 v-model="state.testEmail"
                 dense
                 :aria-label="t(`admin.mail.testRecipient`)" />
@@ -329,11 +428,11 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive } from 'vue'
 
 import { useMeta } from '@/composables/meta'
 import { notify } from '@/composables/notify'
-import { apiErrorMessage } from '@/helpers/apiError'
+import { apiErrorMessage, apiFailureMessage } from '@/helpers/apiError'
 
 import { useAdminStore } from '@/stores/admin'
 import { useCommonStore } from '@/stores/common'
@@ -349,7 +448,7 @@ const siteStore = useSiteStore()
 
 // I18N
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // META
 
@@ -373,8 +472,14 @@ function defaultConfig() {
     name: '',
     secure: true,
     verifySSL: true,
+    authType: 'basic',
     user: '',
     pass: '',
+    msTenantId: '',
+    msClientId: '',
+    msClientSecret: '',
+    googleServiceAccount: '',
+    googlePrivateKey: '',
     useDKIM: false,
     dkimDomainName: '',
     dkimKeySelector: '',
@@ -389,7 +494,33 @@ const state = reactive({
   loading: 0
 })
 
+const authTypeOptions = computed(() => [
+  { label: t('admin.mail.smtpAuthBasic'), value: 'basic' },
+  { label: t('admin.mail.smtpAuthMicrosoft'), value: 'microsoft' },
+  { label: t('admin.mail.smtpAuthGoogle'), value: 'google' }
+])
+
+const isOAuth = computed(() => state.config.authType !== 'basic')
+
+/**
+ * Where each OAuth2 provider takes SMTP submissions, filled in on choosing it while no host is set
+ * yet. Exchange Online only takes OAuth2 over STARTTLS on 587; Gmail takes it on 465 as well.
+ */
+const AUTH_TYPE_SERVERS = {
+  microsoft: { host: 'smtp.office365.com', port: 587, secure: false },
+  google: { host: 'smtp.gmail.com', port: 465, secure: true }
+}
+
 // METHODS
+
+function setAuthType(authType) {
+  state.config.authType = authType
+  const server = AUTH_TYPE_SERVERS[authType]
+  if (server && !state.config.host?.trim()) {
+    Object.assign(state.config, server)
+  }
+}
+
 async function load() {
   state.loading++
   try {
@@ -426,8 +557,14 @@ async function save() {
         name: state.config.name || '',
         secure: state.config.secure ?? false,
         verifySSL: state.config.verifySSL ?? false,
+        authType: state.config.authType || 'basic',
         user: state.config.user || '',
         pass: state.config.pass || '',
+        msTenantId: state.config.msTenantId || '',
+        msClientId: state.config.msClientId || '',
+        msClientSecret: state.config.msClientSecret || '',
+        googleServiceAccount: state.config.googleServiceAccount || '',
+        googlePrivateKey: state.config.googlePrivateKey || '',
         useDKIM: state.config.useDKIM ?? false,
         dkimDomainName: state.config.dkimDomainName || '',
         dkimKeySelector: state.config.dkimKeySelector || '',
@@ -436,7 +573,12 @@ async function save() {
     }).json()
     if (!resp?.ok) {
       throw new Error(
-        t(`admin.mail.${resp?.error}`, resp?.message || 'An unexpected error occured.')
+        apiFailureMessage(resp, {
+          t,
+          te,
+          prefix: 'admin.mail',
+          fallback: 'An unexpected error occured.'
+        })
       )
     }
     notify({

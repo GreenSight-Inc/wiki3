@@ -89,6 +89,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       isSearchable: {
         type: 'boolean'
       },
+      isTemplate: {
+        type: 'boolean',
+        description:
+          'Offer the page as a template. Ignored unless the author holds `manage:pages` on the page: the page is saved, and the flag stays as it was (a new page is not a template).'
+      },
       password: {
         type: 'string',
         maxLength: 255
@@ -103,7 +108,7 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       localeRelations: {
         type: 'array',
         description:
-          "This page's counterparts in other locales — the same page in another language, which is what the locale selector sends a reader to.\n\nThe list states the WHOLE set rather than adding to it: a locale left out has no counterpart, and a page that was in the set and is not listed leaves it. Leave the field out to keep the set as it is.\n\nNaming a page that already belongs to a set joins that set, bringing its other members along. It is refused with a 409 when that set already holds a page for a locale this list speaks for — including this page's own locale, which is the case of a page that is already another page's translation.",
+          "This page's counterparts in other locales — the same page in another language, which is what the locale selector sends a reader to.\n\nThe list states the WHOLE set rather than adding to it: a locale left out has no counterpart, and a page that was in the set and is not listed leaves it. Leave the field out to keep the set as it is.\n\nNaming a page that already belongs to a set joins that set, bringing its other members along. It is refused with a 409 when that set already holds a page for a locale this list speaks for — including this page's own locale, which is the case of a page that is already another page's translation.\n\nA page the caller may not see — outside `read:pages` for them, or not live and not theirs to edit — is answered as no page when named, and when it is already a member of the set and left out of the list, it stays in the set: nobody can mean to remove a page they were never shown.",
         items: {
           type: 'object',
           required: ['locale', 'path'],
@@ -219,6 +224,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         type: 'boolean',
         description:
           'The page is locked against edits — unrelated to `isLocked`, which is about its password. While set, saving, converting, moving or deleting the page, and changing its owners or lifecycle rules, answers 423, as does suggesting an edit to it. Set and cleared with `PUT …/edit-lock`, which needs `manage:pages` on the page.'
+      },
+      isTemplate: {
+        type: 'boolean',
+        description:
+          'The page is a template: listed by `GET …/pages/templates`, and the only kind of page the editor will start a new page from by link. Set with the page save by an author holding `manage:pages` on it. Not part of a version, so restoring one leaves it as it is.'
       },
       relations: {
         type: 'array',

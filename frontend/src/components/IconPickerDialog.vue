@@ -17,7 +17,6 @@
             <w-input
               ref="iptSearch"
               v-model="state.query"
-              outlined
               dense
               clearable
               :label="t(`iconPicker.search`)"
@@ -30,7 +29,6 @@
             <w-select
               v-model="state.setFilter"
               :options="setOptions"
-              outlined
               dense
               options-dense
               emit-value
@@ -84,7 +82,6 @@
           ref="iptImage"
           class="mt-4"
           v-model="state.image"
-          outlined
           dense
           prefix="img:"
           :label="t(`iconPicker.imageUrl`)"
@@ -264,7 +261,7 @@ const queueSearch = debounce(search, 350)
 /**
  * Hand the reference back, having made sure the wiki can serve it.
  *
- * Drawing the results already stored the ones that were previewed; this covers a reference that was
+ * The search already stored the results it previewed; this covers a reference that was
  * typed rather than picked, and makes the guarantee explicit at the moment content starts pointing at
  * it — from here on the icon is served from the wiki, with or without the Iconify API.
  */

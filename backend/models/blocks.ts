@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
 import { blocks as blocksTable, sites as sitesTable } from '../db/schema.ts'
-import { CustomError } from '../helpers/common.ts'
+import { CustomError, isValidPathSegment, normalizePagePath } from '../helpers/common.ts'
 import { readBlockPackage } from '../helpers/wkblock.ts'
 
 /** A site's directory in the block cache, which is named for its id and nothing else. */
@@ -23,8 +23,20 @@ const CACHE_ENTRY = /^block-([a-z0-9][a-z0-9-]*)(?:\.checksum|\.[0-9a-f]{12})?$/
 /** One authorable attribute of a block, as its `static definition` describes it. */
 export interface BlockProp {
   name: string
-  /** `icon` is a string holding an Iconify reference, offered with the app's icon picker. */
-  type: 'string' | 'number' | 'boolean' | 'select' | 'icon'
+  /**
+   * `icon` is a string holding an Iconify reference, offered with the app's icon picker.
+   *
+   * `file` is a string holding the address of a file -- one of the wiki's own, picked with the file
+   * manager and written as its `/_files/` URL, or a web address typed in. It is an address regardless
+   * of what else the prop says, so it is scheme-checked as `url` is (`isUrlProp`).
+   *
+   * `page` is a string holding the path of a page on this wiki, without a leading slash
+   * (`guides/setup`) -- picked with the file manager, or typed. Which LOCALE's page it is, when that is
+   * the block's question too, is another prop's value: see `localeProp`.
+   *
+   * `folder` is the same for a folder (`guides`), and empty is the site root.
+   */
+  type: 'string' | 'number' | 'boolean' | 'select' | 'icon' | 'file' | 'page' | 'folder'
   label?: string
   hint?: string
   required?: boolean
@@ -49,13 +61,83 @@ export interface BlockProp {
    * a block turns into a frame or a link is one a `javascript:` URL would run from
    * (`helpers/sanitizeRender.ts`). Not a substitute for the block checking it too: a render stored
    * before the flag was set still carries whatever was written.
+   *
+   * Implied by `type: 'file'`, which is always an address. Ask `isUrlProp` rather than reading this.
    */
   url?: boolean
+  /**
+   * The files a `file` prop may be picked from, as HTML's `accept` attribute writes them: a
+   * comma-separated list of MIME types (`application/pdf`), whole kinds (`image/*`) and extensions
+   * (`.cast`, for a format no MIME type is registered for). Absent takes any file.
+   *
+   * Asked by the file manager when an author picks a file, and nowhere else: a typed address is not
+   * held to it, since a web address need not name a file by extension, and a block still checks what
+   * it loads.
+   */
+  accept?: string
+  /**
+   * A `page` or `folder` prop's partner: the name of the block's prop that says which locale the page
+   * or folder is in, which
+   * the picker fills in along with the path -- left empty when the page picked is in the locale of the
+   * page being edited, so that the block goes on following its own page's locale. `block-include`'s
+   * `locale` is the case. Absent, a pick sets the path alone.
+   */
+  localeProp?: string
+}
+
+/** Whether a prop holds an address, which the sanitizer scheme-checks — see `BlockProp.url`. */
+export function isUrlProp(prop: BlockProp): boolean {
+  return prop.url === true || prop.type === 'file'
+}
+
+/**
+ * Whether a `file` prop's value is an address a block could load: a path from the site root with no
+ * empty, `.` or `..` segment, or an `http(s)` URL with a host. Nothing an address may not carry
+ * unescaped -- whitespace, a control character, any of `<>"`{}|\^` and the backtick -- and every `%`
+ * the start of an escape.
+ *
+ * The rule the editor's form applies (`fileAddressProblem` in `frontend/src/helpers/blocks.js`),
+ * asked again here because an administrator's default is stored and handed to every author after.
+ */
+function isFileAddress(value: string): boolean {
+  if (/[\s\p{Cc}<>"`{}|\\^]/u.test(value) || /%(?![0-9a-f]{2})/i.test(value)) {
+    return false
+  }
+  if (value.startsWith('/') && !value.startsWith('//')) {
+    return !value
+      .split(/[?#]/)[0]
+      .slice(1)
+      .split('/')
+      .some((segment) => segment === '' || segment === '.' || segment === '..')
+  }
+  const url = URL.parse(value)
+  return Boolean(url && (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname)
+}
+
+/**
+ * Whether a `page` or `folder` prop's value is a path: segments that are each a valid path segment once
+ * looked up (`normalizePagePath`), with an underscore let through, since a page written before
+ * underscores became hyphens keeps its own. The editor's form asks the same (`pagePathProblem` in
+ * `frontend/src/helpers/blocks.js`).
+ */
+function isPagePath(value: string): boolean {
+  const path = normalizePagePath(value)
+  return (
+    path.length > 0 &&
+    path.split('/').every((segment) => isValidPathSegment(segment.replaceAll('_', '-')))
+  )
 }
 
 /** A block as declared by its component's `static definition`. */
 export interface BlockDefinition {
   block: string
+  /**
+   * The block's version, `MAJOR.MINOR.PATCH` (semantic versioning). Shown beside the block under
+   * Admin → Content Blocks, which is how an administrator tells whether an imported block is the
+   * latest release of it. Every built-in block says `1.0.0`: it ships with the wiki and changes with
+   * the wiki's own version, never on its own.
+   */
+  version: string
   name: string
   description: string
   icon: string
@@ -81,6 +163,18 @@ export interface BlockDefinition {
    * Absent means a block on its own line, which is every block that does not say otherwise.
    */
   inline?: boolean
+  /**
+   * A block whose body is page content -- paragraphs, lists, other blocks -- edited in place, rather
+   * than a source the block reads: a tab, a spoiler, a list of steps.
+   *
+   * The Visual editor needs to be told, because the body cannot always say: an empty one, or one that
+   * is nothing but a code block, looks exactly like the body of a block that carries a source. Without
+   * this, an emptied tab came back from a save as an atom with nowhere to type.
+   *
+   * Absent leaves the editor to infer it from the body, which is right for a block whose body may be
+   * either kind -- a gallery holds a list of images or one fenced source.
+   */
+  container?: boolean
   /** Body the editor writes between the opening and closing lines when inserting the block. */
   template?: string
   /**
@@ -108,16 +202,41 @@ export interface BlockDefinition {
   contentEditor?: string
 }
 
+/** What a site's administrator set for one prop of a block. */
+export interface BlockPropSetting {
+  /**
+   * What the editor starts the prop on when the block is inserted — or, when `locked`, the only value
+   * it may have. Empty means the block's own default, which is how a prop is locked to the value the
+   * block would take anyway.
+   */
+  value: string | number | boolean
+  /**
+   * Whether authors may change it. A lock is enforced where the render is sanitized, not only by the
+   * editor's form: the content is markdown, and an attribute is a thing anybody can type.
+   */
+  locked: boolean
+}
+
+/**
+ * A block row's `config`: the admin's settings for its props, by prop name.
+ *
+ * Only the props the administrator changed or locked have an entry, so `{}` — what every row is
+ * created with — is a block that is used exactly as its component declares it.
+ */
+export type BlockConfig = Record<string, BlockPropSetting>
+
 /** A block row as exposed by the API, with what its component says it can be given. */
 export interface SiteBlock {
   id: string
   block: string
+  /** What the installed code declares — the manifest for a built-in, the stored package for a custom one. */
+  version: string
   name: string
   description: string
   icon: string
   isEnabled: boolean
   isCustom: boolean
-  config: Record<string, any>
+  config: BlockConfig
   props: BlockProp[]
   /**
    * Every attribute the component reads, `internal` props included — what the sanitizer lets through
@@ -141,6 +260,8 @@ export interface SiteBlock {
   isChild: boolean
   /** Whether this block sits in a line of text rather than on its own line — see the definition. */
   inline: boolean
+  /** Whether this block's body is always page content, edited in place — see the definition. */
+  container: boolean
 }
 
 /**
@@ -152,6 +273,10 @@ export interface BlockImportResult {
   name: string
   /** False when the package replaced a block this site already had — an upgrade rather than a new one. */
   isNew: boolean
+  /** The version the package declares. */
+  version: string
+  /** The version of the block it replaced, or empty when it is new. */
+  previousVersion: string
   fileCount: number
   /** When the package was built, and by which version of the wiki. Empty if it did not say. */
   packagedAt: string
@@ -169,6 +294,19 @@ export interface RenderableBlocks {
    * query is not cached: a definition this misses is a block stripped out of somebody's page.
    */
   custom: BlockDefinition[]
+  /**
+   * What the administrator set on each enabled block's props, by block key — the locks among them
+   * are forced onto every element of that block (`sanitizeRender`). Same query, same reason.
+   */
+  config: Map<string, BlockConfig>
+}
+
+/** What `setBlocksState` is asked to write for one block. */
+export interface BlockState {
+  id: string
+  isEnabled: boolean
+  /** Replaces the block's settings whole. Absent leaves them as they are. */
+  config?: BlockConfig
 }
 
 const blockSelection = {
@@ -186,6 +324,64 @@ const blockSelection = {
 /** The props an author may set, which is every prop but the `internal` ones. */
 function authorableProps(props: BlockProp[] | undefined): BlockProp[] {
   return (props ?? []).filter((prop) => !prop.internal)
+}
+
+/** The value a `select` option is written as. */
+function optionValue(option: string | { label: string; value: string }): string {
+  return typeof option === 'string' ? option : option.value
+}
+
+/**
+ * An administrator's settings for a block, checked against what the block declares and stripped of
+ * entries that would change nothing.
+ *
+ * Refused outright for a prop the block does not offer an author (an `internal` one included) or a
+ * value that prop could never hold: either is a mistake to report rather than something to store and
+ * have every editor quietly ignore. An empty value stands for the block's own default, for any type
+ * but a boolean, whose default is one of its two values.
+ *
+ * Kept only where it says something: a prop left unlocked on the value the block would start on
+ * anyway has no entry, which is what lets `{}` mean "used as the component declares it".
+ */
+function normalizeConfig(block: SiteBlock, config: BlockConfig): BlockConfig {
+  const normalized: BlockConfig = {}
+  for (const [name, setting] of Object.entries(config)) {
+    const prop = block.props.find((entry) => entry.name === name)
+    if (!prop) {
+      throw new CustomError(
+        'blockConfigInvalid',
+        `${block.name} has no property called "${name}".`,
+        400
+      )
+    }
+    const { value, locked } = setting
+    const valid =
+      prop.type === 'boolean'
+        ? typeof value === 'boolean'
+        : value === '' ||
+          (prop.type === 'number'
+            ? typeof value === 'number' && Number.isFinite(value)
+            : typeof value === 'string' &&
+              (prop.type === 'select'
+                ? (prop.options ?? []).some((o) => optionValue(o) === value)
+                : prop.type === 'file'
+                  ? isFileAddress(value)
+                  : (prop.type !== 'page' && prop.type !== 'folder') || isPagePath(value)))
+    if (!valid) {
+      throw new CustomError(
+        'blockConfigInvalid',
+        `"${String(value)}" is not a value the ${prop.label ?? prop.name} property of ${block.name} can take.`,
+        400
+      )
+    }
+    // -> A boolean that declares no default is off, since an absent attribute reads as false
+    const blockDefault = prop.default ?? (prop.type === 'boolean' ? false : '')
+    if (!locked && (value === '' || String(value) === String(blockDefault))) {
+      continue
+    }
+    normalized[name] = { value, locked: locked === true }
+  }
+  return normalized
 }
 
 /**
@@ -448,16 +644,16 @@ class Blocks {
         : this.definitions.find((d) => d.block === row.block)
       return {
         ...row,
+        version: definition?.version ?? '',
         props: authorableProps(definition?.props),
         attributes: (definition?.props ?? []).map((prop) => prop.name),
-        urlAttributes: (definition?.props ?? [])
-          .filter((prop) => prop.url)
-          .map((prop) => prop.name),
+        urlAttributes: (definition?.props ?? []).filter(isUrlProp).map((prop) => prop.name),
         template: definition?.template ?? '',
         asciidocTemplate: definition?.asciidocTemplate ?? '',
         contentEditor: definition?.contentEditor ?? '',
         isChild: false,
-        inline: definition?.inline === true
+        inline: definition?.inline === true,
+        container: definition?.container === true
       }
     })
 
@@ -485,12 +681,14 @@ class Blocks {
         config: {},
         props: authorableProps(definition.props),
         attributes: (definition.props ?? []).map((prop) => prop.name),
-        urlAttributes: (definition.props ?? []).filter((prop) => prop.url).map((prop) => prop.name),
+        urlAttributes: (definition.props ?? []).filter(isUrlProp).map((prop) => prop.name),
         template: definition.template ?? '',
         asciidocTemplate: definition.asciidocTemplate ?? '',
         contentEditor: definition.contentEditor ?? '',
         isChild: true,
-        inline: definition.inline === true
+        inline: definition.inline === true,
+        container: definition.container === true,
+        version: definition.version
       }))
 
     return [...listed, ...children]
@@ -514,7 +712,8 @@ class Blocks {
       .select({
         block: blocksTable.block,
         isCustom: blocksTable.isCustom,
-        definition: blocksTable.definition
+        definition: blocksTable.definition,
+        config: blocksTable.config
       })
       .from(blocksTable)
       .where(and(eq(blocksTable.siteId, siteId), eq(blocksTable.isEnabled, true)))
@@ -523,20 +722,34 @@ class Blocks {
       custom: rows
         .filter((row) => row.isCustom)
         .map((row) => row.definition as BlockDefinition)
-        .filter((definition) => definition?.block)
+        .filter((definition) => definition?.block),
+      config: new Map(rows.map((row) => [row.block, row.config as BlockConfig]))
     }
   }
 
   /**
-   * Enable or disable blocks in bulk.
+   * Enable or disable blocks in bulk, and replace the prop settings of those that are given some.
+   *
+   * Every config is checked against its block before anything is written, so a request that names a
+   * prop a block does not have changes nothing at all rather than half of what it asked for.
    *
    * @param states Block IDs with their desired state
    * @returns The number of block rows written — a block already in the requested state still counts
    */
-  async setBlocksState(
-    siteId: string,
-    states: { id: string; isEnabled: boolean }[]
-  ): Promise<number> {
+  async setBlocksState(siteId: string, states: BlockState[]): Promise<number> {
+    const configured = states.filter((s) => s.config !== undefined)
+    const configs = new Map<string, BlockConfig>()
+    if (configured.length > 0) {
+      const siteBlocks = await this.getSiteBlocks(siteId)
+      for (const state of configured) {
+        const block = siteBlocks.find((entry) => entry.id === state.id && !entry.isChild)
+        if (!block) {
+          throw new CustomError('blockNotFound', 'Block does not exist.', 404)
+        }
+        configs.set(state.id, normalizeConfig(block, state.config!))
+      }
+    }
+
     let changed = 0
     for (const isEnabled of [true, false]) {
       const ids = states.filter((s) => s.isEnabled === isEnabled).map((s) => s.id)
@@ -548,6 +761,12 @@ class Blocks {
         .set({ isEnabled })
         .where(and(eq(blocksTable.siteId, siteId), inArray(blocksTable.id, ids)))
       changed += result.rowCount ?? 0
+    }
+    for (const [id, config] of configs) {
+      await WIKI.db
+        .update(blocksTable)
+        .set({ config })
+        .where(and(eq(blocksTable.siteId, siteId), eq(blocksTable.id, id)))
     }
     return changed
   }
@@ -603,7 +822,11 @@ class Blocks {
     }
 
     const [existing] = await WIKI.db
-      .select({ id: blocksTable.id, isCustom: blocksTable.isCustom })
+      .select({
+        id: blocksTable.id,
+        isCustom: blocksTable.isCustom,
+        definition: blocksTable.definition
+      })
       .from(blocksTable)
       .where(and(eq(blocksTable.siteId, siteId), eq(blocksTable.block, pkg.block)))
     if (existing && !existing.isCustom) {
@@ -659,6 +882,8 @@ class Blocks {
       block: pkg.block,
       name: pkg.definition.name,
       isNew: !existing,
+      version: pkg.definition.version,
+      previousVersion: existing ? (existing.definition as BlockDefinition).version : '',
       fileCount: pkg.files.size,
       packagedAt: pkg.packagedAt,
       packagedWith: pkg.packagedWith

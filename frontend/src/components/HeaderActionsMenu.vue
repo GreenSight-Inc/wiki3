@@ -86,6 +86,17 @@
         </w-item>
         <w-separator class="my-2" />
         <!--
+          The appearance button, for guests (beside Login on a wide screen) and accounts (inside the
+          account menu) alike. Leaves the menu open, as that button does, so each of the three can be
+          seen landing before picking.
+        -->
+        <w-item clickable @click="cycleAppearance">
+          <w-item-section avatar>
+            <w-icon :name="appearanceIcon" class="text-primary" />
+          </w-item-section>
+          <w-item-section>{{ appearanceLabel }}</w-item-section>
+        </w-item>
+        <!--
           The account rows, flattened into this list rather than opened as a second submenu: they are two
           plain actions, and the panel they live in on a wide screen is 300px of card -- wider than this
           menu is on the screens it exists for.
@@ -106,7 +117,7 @@
         </template>
         <!-- -> The header's Login button is one of the ones this menu stands in for, so a guest has to
                 find it in here -->
-        <w-item v-else clickable to="/login" @click="close">
+        <w-item v-else clickable :to="loginLocationFrom(route.fullPath)" @click="close">
           <w-item-section avatar>
             <w-icon name="la:sign-in-alt" class="text-primary" />
           </w-item-section>
@@ -119,8 +130,11 @@
 
 <script setup>
 import { ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
+import { useAppearanceCycle } from '@/composables/appearance'
+import { loginLocationFrom } from '@/helpers/loginRedirect'
 import { useLiveNoteStore } from '@/stores/liveNote'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useUserStore } from '@/stores/user'
@@ -130,7 +144,7 @@ import PageNewMenu from '@/components/PageNewMenu.vue'
 
 /**
  * The phone header's overflow menu: one button standing in for every action the bar shows as its own
- * icon on a wide screen -- New Page, Library, Inbox, Administration, and the account.
+ * icon on a wide screen -- New Page, Library, Inbox, Administration, appearance, and the account.
  *
  * Rendered only below 900px; see `HeaderNav`. The rows repeat the permission tests the buttons they
  * replace make, rather than being handed a list, so the two cannot drift apart.
@@ -142,9 +156,21 @@ const liveNoteStore = useLiveNoteStore()
 const userStore = useUserStore()
 const notificationsStore = useNotificationsStore()
 
+// ROUTER
+
+const route = useRoute()
+
 // I18N
 
 const { t } = useI18n()
+
+// APPEARANCE
+
+const {
+  icon: appearanceIcon,
+  label: appearanceLabel,
+  cycle: cycleAppearance
+} = useAppearanceCycle()
 
 // REFS
 

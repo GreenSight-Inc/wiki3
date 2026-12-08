@@ -33,6 +33,22 @@
         <w-card-header>{{ t(`admin.utilities.groupAuthentication`) }}</w-card-header>
         <w-list separator>
           <w-item>
+            <blueprint-icon icon="test-account" :hue-rotate="45" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.utilities.deleteUnboundUsers`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.utilities.deleteUnboundUsersHint`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section side>
+              <w-btn
+                class="acrylic-btn"
+                flat
+                icon="la:arrow-circle-right"
+                color="primary"
+                @click="deleteUnboundUsers"
+                :label="t(`common.actions.proceed`)" />
+            </w-item-section>
+          </w-item>
+          <w-item>
             <blueprint-icon icon="disconnected" :hue-rotate="45" />
             <w-item-section>
               <w-item-label>{{ t(`admin.utilities.disconnectWS`) }}</w-item-label>
@@ -106,6 +122,22 @@
         <w-card-header>{{ t(`admin.utilities.groupMaintenance`) }}</w-card-header>
         <w-list separator>
           <w-item>
+            <blueprint-icon icon="fix" :hue-rotate="45" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.utilities.checkFixContent`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.utilities.checkFixContentHint`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section side>
+              <w-btn
+                class="acrylic-btn"
+                flat
+                icon="la:arrow-circle-right"
+                color="primary"
+                @click="openCheckFixContent"
+                :label="t(`common.actions.proceed`)" />
+            </w-item-section>
+          </w-item>
+          <w-item>
             <blueprint-icon icon="opened-folder" :hue-rotate="45" />
             <w-item-section>
               <w-item-label>{{ t(`admin.utilities.purgeEmptyFolders`) }}</w-item-label>
@@ -145,7 +177,6 @@
             </w-item-section>
             <w-item-section side>
               <w-select
-                outlined
                 :label="t(`admin.utilities.purgeHistoryTimeframe`)"
                 v-model="state.purgeHistoryTimeframe"
                 style="min-width: 175px"
@@ -303,20 +334,13 @@
               <w-item-label caption>{{ t(`admin.utilities.importConfluenceHint`) }}</w-item-label>
             </w-item-section>
             <w-item-section side>
-              <!--
-                The wrapper is what carries the tooltip: a disabled button is transparent to the
-                hit test, so a tooltip written inside it would never be shown. See WTooltip.
-              -->
-              <span data-tooltip-anchor class="inline-flex">
-                <w-btn
-                  class="acrylic-btn"
-                  flat
-                  icon="la:arrow-circle-right"
-                  color="primary"
-                  disabled
-                  :label="t(`common.actions.proceed`)" />
-                <w-tooltip>{{ t(`common.comingSoon`) }}</w-tooltip>
-              </span>
+              <w-btn
+                class="acrylic-btn"
+                flat
+                icon="la:arrow-circle-right"
+                color="primary"
+                @click="openConfluenceImport"
+                :label="t(`common.actions.proceed`)" />
             </w-item-section>
           </w-item>
           <w-item>
@@ -326,20 +350,13 @@
               <w-item-label caption>{{ t(`admin.utilities.importDokuwikiHint`) }}</w-item-label>
             </w-item-section>
             <w-item-section side>
-              <!--
-                The wrapper is what carries the tooltip: a disabled button is transparent to the
-                hit test, so a tooltip written inside it would never be shown. See WTooltip.
-              -->
-              <span data-tooltip-anchor class="inline-flex">
-                <w-btn
-                  class="acrylic-btn"
-                  flat
-                  icon="la:arrow-circle-right"
-                  color="primary"
-                  disabled
-                  :label="t(`common.actions.proceed`)" />
-                <w-tooltip>{{ t(`common.comingSoon`) }}</w-tooltip>
-              </span>
+              <w-btn
+                class="acrylic-btn"
+                flat
+                icon="la:arrow-circle-right"
+                color="primary"
+                @click="openDokuwikiImport"
+                :label="t(`common.actions.proceed`)" />
             </w-item-section>
           </w-item>
           <w-item>
@@ -388,20 +405,13 @@
               <w-item-label caption>{{ t(`admin.utilities.importXwikiHint`) }}</w-item-label>
             </w-item-section>
             <w-item-section side>
-              <!--
-                The wrapper is what carries the tooltip: a disabled button is transparent to the
-                hit test, so a tooltip written inside it would never be shown. See WTooltip.
-              -->
-              <span data-tooltip-anchor class="inline-flex">
-                <w-btn
-                  class="acrylic-btn"
-                  flat
-                  icon="la:arrow-circle-right"
-                  color="primary"
-                  disabled
-                  :label="t(`common.actions.proceed`)" />
-                <w-tooltip>{{ t(`common.comingSoon`) }}</w-tooltip>
-              </span>
+              <w-btn
+                class="acrylic-btn"
+                flat
+                icon="la:arrow-circle-right"
+                color="primary"
+                @click="openXwikiImport"
+                :label="t(`common.actions.proceed`)" />
             </w-item-section>
           </w-item>
         </w-list>
@@ -515,8 +525,20 @@ function openWikijs2Import() {
   adminStore.$patch({ overlay: 'ImportWikijs2Overlay' })
 }
 
+function openConfluenceImport() {
+  adminStore.$patch({ overlay: 'ImportConfluenceOverlay' })
+}
+
+function openDokuwikiImport() {
+  adminStore.$patch({ overlay: 'ImportDokuwikiOverlay' })
+}
+
 function openHedgedocImport() {
   adminStore.$patch({ overlay: 'ImportHedgedocOverlay' })
+}
+
+function openXwikiImport() {
+  adminStore.$patch({ overlay: 'ImportXwikiOverlay' })
 }
 
 /**
@@ -525,6 +547,14 @@ function openHedgedocImport() {
  */
 function openPageProblems() {
   adminStore.$patch({ overlay: 'PageProblemsOverlay' })
+}
+
+/**
+ * Check and Fix Content as well: it works through a site's pages in this browser, rendering the ones
+ * it changes, and reports on each as it goes.
+ */
+function openCheckFixContent() {
+  adminStore.$patch({ overlay: 'CheckFixContentOverlay' })
 }
 
 /**
@@ -763,6 +793,46 @@ function purgeRevokedKeys() {
       notify({
         type: 'negative',
         message: t('admin.utilities.purgeRevokedKeysFailed'),
+        caption: apiErrorMessage(err)
+      })
+    }
+    loading.hide()
+  })
+}
+
+/**
+ * Delete every account nothing on the wiki is bound to.
+ *
+ * Coloured as a destruction: an account deleted here cannot be brought back. The server decides
+ * which accounts qualify — those `DELETE /users/:userId` would not refuse, less
+ * comment authors, members of a `manage:system` group and the caller — so the confirmation says who
+ * is kept rather than counting who goes.
+ */
+function deleteUnboundUsers() {
+  confirm({
+    title: t('admin.utilities.deleteUnboundUsers'),
+    message: t('admin.utilities.deleteUnboundUsersConfirm'),
+    caption: t('admin.utilities.deleteUnboundUsersConfirmWarn'),
+    cancel: true,
+    persistent: true,
+    color: 'negative',
+    okLabel: t('common.actions.proceed')
+  }).onOk(async () => {
+    loading.show()
+    try {
+      const resp = await API_CLIENT.post('system/unbound-users/purge').json()
+      if (!resp?.ok) {
+        throw new Error(resp?.message || 'An unexpected error occured.')
+      }
+      const count = resp.count ?? 0
+      notify({
+        type: 'positive',
+        message: t('admin.utilities.deleteUnboundUsersSuccess', count, { count })
+      })
+    } catch (err) {
+      notify({
+        type: 'negative',
+        message: t('admin.utilities.deleteUnboundUsersFailed'),
         caption: apiErrorMessage(err)
       })
     }

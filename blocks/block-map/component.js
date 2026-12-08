@@ -29,6 +29,7 @@ export class BlockMapElement extends LitElement {
    */
   static definition = {
     block: 'map',
+    version: '1.0.0',
     name: 'Map',
     description: 'Shows a location on an OpenStreetMap map.',
     icon: 'geography',
@@ -284,7 +285,11 @@ export class BlockMapElement extends LitElement {
       keyboard: false
     }).addTo(this._map)
     if (this.label) {
-      marker.bindPopup(this.label)
+      // -> A text node, never the string: Leaflet assigns string popup content to `innerHTML`, and
+      //    this prop is written by whoever wrote the page. The sanitiser passes a prop's value
+      //    through as it is, so a label carrying `<img onerror=…>` would run in every reader's
+      //    session. A node is appended as it is, so the label reads as the plain text it is.
+      marker.bindPopup(document.createTextNode(this.label))
     }
   }
 

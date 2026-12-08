@@ -376,7 +376,7 @@ This section applies to the GreenSight fork only. Everything above it comes from
 
 **Remotes.** `origin` is `github.com/GreenSight-Inc/wiki3`, the corporate fork. `upstream` is `github.com/requarks/wiki`, fetch only, with its push address disabled. The base branch is `scarlett`. The work branch is `feat/greensight-visual`. The sibling repository `../greensight-wiki` holds the deployment (Docker Compose, Terraform, backups, the migration from Wiki.js 2) and is a separate project.
 
-**Changes go through OpenSpec.** `openspec/config.yaml` holds the project context, the Do not add list, the working rules A to F, the artifact rules, and the local check set. Each change lives under `openspec/changes/<name>/` with a proposal, a delta spec, a design, and tasks. The `/opsx:*` commands and the `openspec-*` skills run the workflow.
+**Changes go through OpenSpec.** `openspec/config.yaml` holds the project context, the Do not add list, the working rules A to F, the artifact rules, and the local check set. Each change lives under `openspec/changes/<name>/` with a proposal, a delta spec, a design, and tasks. The `openspec-*` skills run the workflow.
 
 **The number prefix of a change is the apply order.** Apply the lowest-numbered change with unticked tasks first. No change is active now; the changes 01 to 07 are archived or dropped under `openspec/changes/archive/`. A new change takes the next free number.
 

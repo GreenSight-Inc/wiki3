@@ -101,71 +101,153 @@ context: |
 rules:
   proposal:
     - "Include a `## Non-goals` section that names what the change leaves out."
-    - "Name each workspace the change touches: backend, frontend, or blocks. Name the rule file under .claude/rules/ and the design under dev/specs/ that cover the subsystem, or state that none exists."
-    - "State whether the change alters a stored shape that a committed version can hold. If it does, name the migration the change adds. If the shape was never committed, say so and add no migration."
-    - "Name each permission the change checks, from the lists in CLAUDE.md section Permissions. A new global permission is a question for the maintainer, never a proposed item."
+    - "Name each workspace the change touches: backend, frontend, or blocks.
+      Name the rule file under .claude/rules/ and the design under dev/specs/
+      that cover the subsystem, or state that none exists."
+    - "State whether the change alters a stored shape that a committed version
+      can hold. If it does, name the migration the change adds. If the shape was
+      never committed, say so and add no migration."
+    - "Name each permission the change checks, from the lists in CLAUDE.md
+      section Permissions. A new global permission is a question for the
+      maintainer, never a proposed item."
     - "Name each locale key the change adds to backend/locales/en.json."
-    - "For each new dependency, state the workspace, the exact version, the source, and why the existing libraries do not cover it. Prefer es-toolkit and the native Temporal API."
+    - "For each new dependency, state the workspace, the exact version, the
+      source, and why the existing libraries do not cover it. Prefer es-toolkit
+      and the native Temporal API."
     - "Never propose an item from the Do not add list in this context."
-    - "Name the verification tier from working rule C: the check set alone, or the check set plus a throwaway instance. Give the reason for a throwaway instance."
-    - "Never paste the context, a rules list, or a guidance list from openspec/config.yaml into the artifact. Cite them by section name and rule letter."
+    - "Name the verification tier from working rule C: the check set alone, or
+      the check set plus a throwaway instance. Give the reason for a throwaway
+      instance."
+    - "Never paste the context, a rules list, or a guidance list from
+      openspec/config.yaml into the artifact. Cite them by section name and rule
+      letter."
     - "Record each assumption in the artifact it affects."
-    - "List each question the run cannot settle. In an `## Open Questions` section, write `- None.` only when nothing is open."
-    - "Write plain English: sentences of 25 words or fewer, active voice, simple tenses, American spelling, no contractions, no semicolons, and no em-dashes."
+    - "List each question the run cannot settle. In an `## Open Questions`
+      section, write `- None.` only when nothing is open."
+    - "Write plain English: sentences of 25 words or fewer, active voice, simple
+      tenses, American spelling, no contractions, no semicolons, and no
+      em-dashes."
   specs:
-    - "Use SHALL or SHALL NOT in every requirement. Give every requirement at least one `#### Scenario:` with WHEN and THEN lines."
-    - "Describe behavior as the reader, the editor, the administrator, or the API caller sees it. Do not describe file names, store names, or function names."
-    - "For a change to an API route, cover the request, the permission the caller needs, and the response shape. Cover the error a caller without the permission receives."
-    - "For a change to the admin area or a page control, cover what the control shows and when it is hidden. Cover what a caller without the permission sees."
-    - "For a change to a stored shape, cover an installation on the earlier commit after the upgrade: the migrated rows read as the new shape."
-    - "For a change to a block, cover the block in light mode, in dark mode, and when the component never loads."
-    - "State that no secret appears in an API response, a log line, or a tracked file that the change produces."
-    - "Never paste the context, a rules list, or a guidance list from openspec/config.yaml into the artifact. Cite them by section name and rule letter."
+    - "Use SHALL or SHALL NOT in every requirement. Give every requirement at
+      least one `#### Scenario:` with WHEN and THEN lines."
+    - "Describe behavior as the reader, the editor, the administrator, or the
+      API caller sees it. Do not describe file names, store names, or function
+      names."
+    - "For a change to an API route, cover the request, the permission the
+      caller needs, and the response shape. Cover the error a caller without the
+      permission receives."
+    - "For a change to the admin area or a page control, cover what the control
+      shows and when it is hidden. Cover what a caller without the permission
+      sees."
+    - "For a change to a stored shape, cover an installation on the earlier
+      commit after the upgrade: the migrated rows read as the new shape."
+    - "For a change to a block, cover the block in light mode, in dark mode, and
+      when the component never loads."
+    - "State that no secret appears in an API response, a log line, or a tracked
+      file that the change produces."
+    - "Never paste the context, a rules list, or a guidance list from
+      openspec/config.yaml into the artifact. Cite them by section name and rule
+      letter."
     - "Record each assumption in the artifact it affects."
-    - "Write plain English: sentences of 25 words or fewer, active voice, simple tenses, American spelling, no contractions, no semicolons, and no em-dashes."
+    - "Write plain English: sentences of 25 words or fewer, active voice, simple
+      tenses, American spelling, no contractions, no semicolons, and no
+      em-dashes."
   design:
-    - "Name each file the change creates or edits, grouped by workspace. For a backend route, name the schema in backend/api/schemas/ it reuses or adds."
-    - "For a stored shape change, name the migration with its kebab-case name and the db-generate command that creates it. State that the code reads one shape after it, with no fallback."
-    - "For each permission, state whether it is global or a page rule permission, and where the check lives: config.permissions on the route, or the handler."
-    - "For a route that returns module configuration, state how sensitive props are masked. For a route a personal access token can call, state its config.scope."
-    - "For a frontend change, name the store, the API_CLIENT call, and the shared component it uses. For a new dark-mode rule, name its .w-dark-surface twin."
-    - "For a block change, state how it reads dark mode and whether it is inline."
+    - "Name each file the change creates or edits, grouped by workspace. For a
+      backend route, name the schema in backend/api/schemas/ it reuses or adds."
+    - "For a stored shape change, name the migration with its kebab-case name
+      and the db-generate command that creates it. State that the code reads one
+      shape after it, with no fallback."
+    - "For each permission, state whether it is global or a page rule
+      permission, and where the check lives: config.permissions on the route, or
+      the handler."
+    - "For a route that returns module configuration, state how sensitive props
+      are masked. For a route a personal access token can call, state its
+      config.scope."
+    - "For a frontend change, name the store, the API_CLIENT call, and the
+      shared component it uses. For a new dark-mode rule, name its
+      .w-dark-surface twin."
+    - "For a block change, state how it reads dark mode and whether it is
+      inline."
     - "Name every locale key and its English string."
-    - "Give the rollback path. For a code change, it is git revert of the commit. For a migration, state what a revert leaves in the database and whether a reverse migration is needed."
-    - "Check every setting, API route, and permission against the authority files named in this context. Never invent one."
-    - "List each open question with the default applied. In `## Open Questions`, write `- None.` only when nothing is open."
-    - "Never paste the context, a rules list, or a guidance list from openspec/config.yaml into the artifact. Cite them by section name and rule letter."
+    - "Give the rollback path. For a code change, it is git revert of the
+      commit. For a migration, state what a revert leaves in the database and
+      whether a reverse migration is needed."
+    - "Check every setting, API route, and permission against the authority
+      files named in this context. Never invent one."
+    - "List each open question with the default applied. In `## Open Questions`,
+      write `- None.` only when nothing is open."
+    - "Never paste the context, a rules list, or a guidance list from
+      openspec/config.yaml into the artifact. Cite them by section name and rule
+      letter."
     - "Record each assumption in the artifact it affects."
-    - "Write plain English: sentences of 25 words or fewer, active voice, simple tenses, American spelling, no contractions, no semicolons, and no em-dashes."
+    - "Write plain English: sentences of 25 words or fewer, active voice, simple
+      tenses, American spelling, no contractions, no semicolons, and no
+      em-dashes."
   tasks:
-    - "Name the exact command on every verification step and the output it prints. Write `cd backend && npm run typecheck`, not a description such as run the type check."
-    - "Name the local check set command by command, in the order of the Local checks section of this context. The ids are ts-typecheck, oxlint-backend, oxlint-frontend, oxfmt-check, frontend-build, blocks-build, schema-migration, locale-json, secret-scan, untracked-config, and openspec-validate."
-    - "Mark a check whose target does not exist as skipped. Mark a check whose tool is missing as advisory. Never mark either as passed."
-    - "For a stored shape change, add the step `cd backend && npm run db-generate -- --name=<kebab-name>` before the check set. Add a step that reads the generated SQL."
-    - "For a change that earns a throwaway instance under working rule C, add the boot, the check, and the teardown steps from the throwaway-instance skill. Never add a step against a running dev instance."
+    - "Name the exact command on every verification step and the output it
+      prints. Write `cd backend && npm run typecheck`, not a description such as
+      run the type check."
+    - "Name the local check set command by command, in the order of the Local
+      checks section of this context. The ids are ts-typecheck, oxlint-backend,
+      oxlint-frontend, oxfmt-check, frontend-build, blocks-build,
+      schema-migration, locale-json, secret-scan, untracked-config, and
+      openspec-validate."
+    - "Mark a check whose target does not exist as skipped. Mark a check whose
+      tool is missing as advisory. Never mark either as passed."
+    - "For a stored shape change, add the step `cd backend && npm run
+      db-generate -- --name=<kebab-name>` before the check set. Add a step that
+      reads the generated SQL."
+    - "For a change that earns a throwaway instance under working rule C, add
+      the boot, the check, and the teardown steps from the throwaway-instance
+      skill. Never add a step against a running dev instance."
     - "Place every local check before the first user-run step."
-    - "Start each task the user runs with the marker `user-run:`, in the form `- [ ] 2.3 user-run: <exact command and expected output>`."
-    - "These steps always carry the marker: `git push`, `git tag`, any command against a deployed wiki, a container registry, or an AWS account."
+    - "Start each task the user runs with the marker `user-run:`, in the form `-
+      [ ] 2.3 user-run: <exact command and expected output>`."
+    - "These steps always carry the marker: `git push`, `git tag`, any command
+      against a deployed wiki, a container registry, or an AWS account."
     - "Never add a task that reformats an untouched file."
-    - "Never paste the context, a rules list, or a guidance list from openspec/config.yaml into the artifact. Cite them by section name and rule letter."
+    - "Never paste the context, a rules list, or a guidance list from
+      openspec/config.yaml into the artifact. Cite them by section name and rule
+      letter."
     - "Record each assumption in the artifact it affects."
-    - "Write plain English: sentences of 25 words or fewer, active voice, simple tenses, American spelling, no contractions, no semicolons, and no em-dashes."
+    - "Write plain English: sentences of 25 words or fewer, active voice, simple
+      tenses, American spelling, no contractions, no semicolons, and no
+      em-dashes."
 
 operations:
   apply:
     guidance:
-      - "Read the rule file under .claude/rules/ and the workspace CLAUDE.md for every file you edit before the first edit."
-      - "Run the local check set from the repository root before any user-run step. Run oxfmt-check on the changed files only."
-      - "Never run a user-run step inside the agent: `git push`, `git tag`, or a command against a deployed wiki, a registry, or an AWS account. Prepare the exact command for the user."
-      - "Never touch a running dev instance or its database. A throwaway instance uses its own database and config.test.yml, and the task tears both down before it ends."
-      - "Never write a password, an API key, a token, an OAuth client secret, or a private key into a tracked file or an artifact."
-      - "Run `npm run db-generate -- --name=<kebab-name>` for a stored shape change and commit nothing by hand under backend/db/migrations/. Never edit an existing migration."
-      - "Never add a global permission. If a route needs one that does not exist, stop and ask the user."
-      - "If the tool of a check is missing, record the check as advisory. If its target is missing, record it as skipped. Never report an unrun check as passed."
+      - "Read the rule file under .claude/rules/ and the workspace CLAUDE.md for
+        every file you edit before the first edit."
+      - "Run the local check set from the repository root before any user-run
+        step. Run oxfmt-check on the changed files only."
+      - "Never run a user-run step inside the agent: `git push`, `git tag`, or a
+        command against a deployed wiki, a registry, or an AWS account. Prepare
+        the exact command for the user."
+      - "Never touch a running dev instance or its database. A throwaway
+        instance uses its own database and config.test.yml, and the task tears
+        both down before it ends."
+      - "Never write a password, an API key, a token, an OAuth client secret, or
+        a private key into a tracked file or an artifact."
+      - "Run `npm run db-generate -- --name=<kebab-name>` for a stored shape
+        change and commit nothing by hand under backend/db/migrations/. Never
+        edit an existing migration."
+      - "Never add a global permission. If a route needs one that does not
+        exist, stop and ask the user."
+      - "If the tool of a check is missing, record the check as advisory. If its
+        target is missing, record it as skipped. Never report an unrun check as
+        passed."
       - "Tick a task only after its check passes with real output."
   archive:
     guidance:
-      - "Before the archive, list the verification commands that ran with their result. Name the skipped ones and the advisory ones."
-      - "Before the archive, move each durable fact the change settled into the rule file of its subsystem under .claude/rules/ or the design under dev/specs/. If the subsystem has no rule file, say so in the archive summary."
+      - "Before the archive, list the verification commands that ran with their
+        result. Name the skipped ones and the advisory ones."
+      - "Before the archive, move each durable fact the change settled into the
+        rule file of its subsystem under .claude/rules/ or the design under
+        dev/specs/. If the subsystem has no rule file, say so in the archive
+        summary."
       - "If the change settled no durable fact, say so in the archive summary."
-      - "Never commit config.yml, config.test.yml, data-test/, build.json, anything under tmp/, or a file with a secret."
+      - "Never commit config.yml, config.test.yml, data-test/, build.json,
+        anything under tmp/, or a file with a secret."
+skillsScope: project

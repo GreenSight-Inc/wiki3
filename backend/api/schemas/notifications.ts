@@ -171,7 +171,22 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       failedCount: {
         type: 'integer',
         description:
+          'The sum of `notificationCount`, `otherMailCount` and `notConfiguredCount`. The banner shows when it is above zero.'
+      },
+      notificationCount: {
+        type: 'integer',
+        description:
           'Notifications given up on after repeated failures to email them, in the last 24 hours and since the last dismissal. Counted as `emailsFailed24h` is, per notification rather than per email.'
+      },
+      otherMailCount: {
+        type: 'integer',
+        description:
+          'Failed sends of mail other than the notification mails and the test mail, counted at most once a second per template in each process. Shown while the last failure is in the last 24 hours and since the last dismissal, and 0 otherwise.'
+      },
+      notConfiguredCount: {
+        type: 'integer',
+        description:
+          'Mails wanted while mail is not configured, from a refused registration that needs a confirmation, a refused password reset request, or a send with no SMTP server. Shown by the same rule as `otherMailCount`.'
       },
       dismissedAt: {
         type: 'string',

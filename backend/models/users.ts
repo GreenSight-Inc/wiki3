@@ -31,6 +31,7 @@ import { buildTotpUri, generateTotpSecret, matchTotpStep } from '../helpers/totp
 import { CustomError } from '../helpers/common.ts'
 import { fetchPublic } from '../helpers/publicFetch.ts'
 import { HANDLE_PATTERN } from './comments.ts'
+import { countMailNotConfigured } from './mailFailures.ts'
 import type { AuthStrategy, ProviderProfile } from './authentication.ts'
 import type { SystemIds } from './types.ts'
 import type { FastifyRequest } from 'fastify'
@@ -2771,6 +2772,7 @@ class Users {
       WIKI.logger.warn(
         `Registration refused: strategy ${strategy.id} validates email addresses, but no SMTP server is configured.`
       )
+      await countMailNotConfigured('welcome')
       throw new Error('ERR_MAIL_NOT_CONFIGURED')
     }
     // -> The same dead end by another road: a mail server, and no address the link can safely name
@@ -2998,6 +3000,7 @@ class Users {
       WIKI.logger.warn(
         'A password reset was requested, but no SMTP server is configured to send it through.'
       )
+      await countMailNotConfigured('resetPwd')
       throw new Error('ERR_MAIL_NOT_CONFIGURED')
     }
     /*

@@ -2,6 +2,8 @@
 paths:
   - "backend/notifications/**"
   - "backend/models/notifications.ts"
+  - "backend/models/mailFailures.ts"
+  - "backend/models/mail.ts"
   - "backend/api/notifications.ts"
   - "backend/api/watching.ts"
   - "backend/models/pageWatching.ts"
@@ -75,11 +77,15 @@ it is; what follows is what is easy to get wrong.
 - **The site switch is `features.notifications`**; the instance settings (retention, email delay, mail
   batch size) are **Admin → Notifications**, `GET`/`PUT /system/notifications`, behind `manage:system`.
 - **The mail failure banner** (`MailAlertBanner.vue` in `MainLayout.vue`) shows a `manage:system`
-  session the failed entries of the last 24 hours since the last dismissal, from
-  `GET /system/notifications/mail-alert`. `failedSinceCondition` is the one definition of a failure,
-  shared with `emailsFailed24h`. Change it there, not in either caller. The dismissal is
-  instance-wide (`notifications.mailAlertDismissedAt`, default in `base.yml`) and stays out of
-  `NOTIFICATION_SETTINGS_FIELDS`, so the settings screen never sets or clears it.
+  session three sources since `alertSince()`, from `GET /system/notifications/mail-alert`: the failed
+  entries, the failed sends of other mail, and the mails wanted while mail is not configured.
+  `alertSince()` is the one start of the window, the later of 24 hours ago and the last dismissal.
+  `failedSinceCondition` is the one definition of a failed entry, shared with `emailsFailed24h`.
+  Change it there, not in either caller. The other two are the settings row `mailFailure`, raised by
+  one atomic upsert in `models/mailFailures.ts` and never read through `WIKI.config` or saved with
+  `saveToDb`. The dismissal is instance-wide (`notifications.mailAlertDismissedAt`, default in
+  `base.yml`), stays out of `NOTIFICATION_SETTINGS_FIELDS`, and deletes the `mailFailure` row. See
+  [Emails](./emails.md) for what `send()` counts.
 - **Sign-off** has two `reviews` categories: `signOffRequested` (`page:signOffRequest`, to the
   current approvers, emitted by `pageSignOff.versionRecorded` only for a live page) and
   `signOffChangesRequested` (`page:signOffChanges`, to the version's author and the page owners). See

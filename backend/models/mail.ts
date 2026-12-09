@@ -3,6 +3,16 @@ import type { Transporter } from 'nodemailer'
 import type { ChangeStats } from '../notifications/changeStats.ts'
 import { locales } from './locales.ts'
 import type { Translator } from './locales.ts'
+import { countMailFailure, countMailNotConfigured } from './mailFailures.ts'
+
+/**
+ * How long nodemailer waits to open the connection, for the greeting, and for any reply on an open
+ * connection, in milliseconds. Its own defaults are 2 minutes, 30 seconds and 10 minutes, which held
+ * a request or a notification mail run for minutes behind a relay that did not answer.
+ */
+const SMTP_CONNECTION_TIMEOUT_MS = 15_000
+const SMTP_GREETING_TIMEOUT_MS = 15_000
+const SMTP_SOCKET_TIMEOUT_MS = 30_000
 
 /**
  * The templates this wiki sends, and what each one needs.
@@ -103,6 +113,17 @@ export interface MailNotificationData {
 
 /** A template key, i.e. one of the keys of `MailTemplateData`. */
 export type MailTemplate = keyof MailTemplateData
+
+/**
+ * The templates whose failures the mail failure counter leaves alone (`mailFailures.ts`): the test
+ * mail, whose error the administrator reads on the screen, and the notification mails, whose
+ * entries already raise the banner.
+ */
+const UNCOUNTED_TEMPLATES: ReadonlySet<MailTemplate> = new Set([
+  'test',
+  'notification',
+  'notificationDigest'
+])
 
 /**
  * One mail as its template describes it, before either body exists.
@@ -645,6 +666,9 @@ class Mail {
       //    hostname, which is what most relays expect.
       ...(conf.name?.trim() && { name: conf.name.trim() }),
       ...this.authOptions(conf),
+      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       tls: {
         rejectUnauthorized: conf.verifySSL !== false
       },
@@ -931,6 +955,9 @@ class Mail {
    * registration that says to go and check, a reset that says the same, a test button whose entire
    * purpose is the answer — and a queued send would have to report success before it knew.
    *
+   * Both ways of failing are counted for the mail failure banner, except for the templates in
+   * `UNCOUNTED_TEMPLATES`. The count never changes what the caller receives.
+   *
    * @throws `ERR_MAIL_NOT_CONFIGURED` when there is no SMTP server to send through, and whatever
    *         nodemailer raises for a send that was attempted and failed
    */
@@ -942,7 +969,11 @@ class Mail {
     locale,
     headers
   }: MailRequest<K>): Promise<void> {
+    const isCounted = !UNCOUNTED_TEMPLATES.has(template)
     if (!this.isConfigured) {
+      if (isCounted) {
+        await countMailNotConfigured(template)
+      }
       throw new Error('ERR_MAIL_NOT_CONFIGURED')
     }
     const conf = this.config
@@ -954,17 +985,24 @@ class Mail {
     const text = textBody(content, site)
     const html = htmlShell(content, site, translator.isRTL)
     WIKI.logger.debug(`Sending ${template} email to <${to}> in ${translator.locale}...`)
-    await this.getTransporter().sendMail({
-      from: {
-        name: conf.senderName?.trim() || siteName,
-        address: conf.senderEmail!.trim()
-      },
-      to,
-      subject,
-      text,
-      html,
-      ...(headers && { headers })
-    })
+    try {
+      await this.getTransporter().sendMail({
+        from: {
+          name: conf.senderName?.trim() || siteName,
+          address: conf.senderEmail!.trim()
+        },
+        to,
+        subject,
+        text,
+        html,
+        ...(headers && { headers })
+      })
+    } catch (err: any) {
+      if (isCounted) {
+        await countMailFailure(template, err)
+      }
+      throw err
+    }
     WIKI.logger.info(`Sent ${template} email to <${to}>.`)
   }
 }

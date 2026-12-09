@@ -594,7 +594,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'Get the mail failure alert',
         description:
-          'How many notifications were given up on in the last 24 hours and since the last dismissal, for the banner the main layout shows administrators. One count, so that it is cheap enough to ask on every app load.',
+          'How much mail failed recently and since the last dismissal, for the banner the main layout shows administrators: the notifications given up on in the last 24 hours, the failed sends of other mail, and the mails wanted while mail is not configured, with their sum. Cheap enough to ask on every app load.',
         tags: ['Notifications'],
         response: {
           200: { $ref: 'NotificationMailAlert#' }
@@ -619,7 +619,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'Dismiss the mail failure alert',
         description:
-          'Hides the banner for every administrator until a notification last updated after now is given up on. The failed count on Admin → Notifications is unaffected.',
+          'Hides the banner for every administrator until a notification last updated after now is given up on, or another mail fails. Resets the counts of other mail to zero. The failed count on Admin → Notifications is unaffected.',
         tags: ['Notifications'],
         response: {
           200: {

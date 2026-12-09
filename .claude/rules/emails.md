@@ -2,6 +2,7 @@
 paths:
   - "backend/api/locales.ts"
   - "backend/models/mail.ts"
+  - "backend/models/mailFailures.ts"
   - "backend/models/locales.ts"
   - "backend/api/mail.ts"
   - "backend/api/schemas/mail.ts"
@@ -34,6 +35,24 @@ restricted `https://mail.google.com/` scope. The OAuth2 types sign in as `user`,
 address when it is empty. Every credential — the password, the client secret, the service account
 key and the DKIM key — is masked by `api/mail.ts` (`SECRET_KEYS`), and missing credentials fail at
 send time with a message the test button shows, rather than making `isConfigured` false.
+
+**`send()` counts its failures for the mail failure banner** (`models/mailFailures.ts`, the settings
+row `mailFailure`). A failed send raises the `failed` part, and a call with no SMTP host raises the
+`notConfigured` part before it throws. Both skip `UNCOUNTED_TEMPLATES`: `test`, whose error the
+administrator reads on the screen, and `notification` and `notificationDigest`, whose entries already
+raise the banner. `models/users.ts` also counts a registration refused for lack of a confirmation
+mail and a refused password reset request. The count functions never throw, and the caller gets
+the original error. **No error text is stored**, because an SMTP or token error can name a
+recipient, a host or a tenant. The row keeps a reason class from the nodemailer `code` (`reasonOf`)
+and the template name, and the recorder's log line carries neither address nor error text. A token
+failure in `provisionCallback` reaches the caller as `EAUTH`, and one in nodemailer's own flow as
+`EOAUTH2`. Both are the reason `auth`.
+
+**SMTP waiting is bounded by fixed constants**, with no setting: 15 seconds to connect
+(`SMTP_CONNECTION_TIMEOUT_MS`), 15 seconds for the greeting (`SMTP_GREETING_TIMEOUT_MS`), and 30
+seconds of silence on an open connection (`SMTP_SOCKET_TIMEOUT_MS`), passed to `createTransport`.
+They hold in the worker thread too. They are not part of `configFingerprint()`, because they never
+change at run time. Nodemailer's own defaults were 2 minutes, 30 seconds and 10 minutes.
 
 **No mail is written in English in the code.** Every string lives in `locales/en.json` under
 `mail.*` and is translated by the same CrowdIn pipeline the interface uses, so a locale somebody

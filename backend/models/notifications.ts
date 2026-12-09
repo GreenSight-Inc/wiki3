@@ -21,6 +21,7 @@ import {
 } from '../db/schema.ts'
 import { durationToSeconds } from '../helpers/common.ts'
 import { liveCondition } from '../helpers/publishing.ts'
+import { clearMailFailures, readMailFailureCounts } from './mailFailures.ts'
 import {
   NOTIFICATION_CATEGORIES,
   NOTIFICATION_CATEGORY_KEYS,
@@ -843,24 +844,52 @@ class Notifications {
   }
 
   /**
-   * What the mail failure banner shows: the entries given up on in the last 24 hours, as the failed
-   * count on Admin → Notifications has them, less those last updated before the last dismissal.
+   * Where the window of the mail failure banner starts: 24 hours ago, or the last dismissal when that
+   * is later. The one start shared by the failed entries and both counts of other mail.
    */
-  async mailAlert(): Promise<{ failedCount: number; dismissedAt: string | null }> {
+  alertSince(): { since: SQL; dismissedAt: string | null } {
     const dismissedAt: string | null = WIKI.config.notifications?.mailAlertDismissedAt ?? null
     const since = dismissedAt
       ? sql`greatest(now() - interval '24 hours', ${dismissedAt}::timestamptz)`
       : sql`now() - interval '24 hours'`
-    const [failed] = await WIKI.db
-      .select({ total: count() })
-      .from(notificationsTable)
-      .where(failedSinceCondition(since))
-    return { failedCount: Number(failed?.total ?? 0), dismissedAt }
+    return { since, dismissedAt }
   }
 
   /**
-   * Hide the mail failure banner for every administrator until an entry fails again. The time is
-   * kept in the `notifications` settings blob, outside the fields the admin screen saves.
+   * What the mail failure banner shows, in three parts since `alertSince()`: the entries given up
+   * on, as the failed count on Admin → Notifications has them, the failed sends of other mail, and
+   * the mails wanted while mail is not configured. The last two come from the counter in
+   * `mailFailures.ts`, and show their whole count while their last failure is in the window.
+   */
+  async mailAlert(): Promise<{
+    failedCount: number
+    dismissedAt: string | null
+    notificationCount: number
+    otherMailCount: number
+    notConfiguredCount: number
+  }> {
+    const { since, dismissedAt } = this.alertSince()
+    const [[failed], { otherMailCount, notConfiguredCount }] = await Promise.all([
+      WIKI.db
+        .select({ total: count() })
+        .from(notificationsTable)
+        .where(failedSinceCondition(since)),
+      readMailFailureCounts(since)
+    ])
+    const notificationCount = Number(failed?.total ?? 0)
+    return {
+      failedCount: notificationCount + otherMailCount + notConfiguredCount,
+      dismissedAt,
+      notificationCount,
+      otherMailCount,
+      notConfiguredCount
+    }
+  }
+
+  /**
+   * Hide the mail failure banner for every administrator until something fails again. The time is
+   * kept in the `notifications` settings blob, outside the fields the admin screen saves, and the
+   * counter of other mail is deleted, so that a later failure starts it at 1.
    *
    * @returns Whether the dismissal was saved
    */
@@ -872,6 +901,15 @@ class Notifications {
     }
     if (!(await WIKI.configSvc.saveToDb(['notifications']))) {
       WIKI.config.notifications = previous
+      return false
+    }
+    try {
+      await clearMailFailures()
+    } catch (err: any) {
+      WIKI.logger.error(`Failed to clear the mail failure counter: ${err.message}`)
+      // -> Put the earlier time back where the new one was saved, so that a dismissal is all or nothing
+      WIKI.config.notifications = previous
+      await WIKI.configSvc.saveToDb(['notifications'])
       return false
     }
     return true

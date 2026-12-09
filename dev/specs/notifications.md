@@ -869,6 +869,28 @@ for the whole instance and is audited (kind `admin`, action `dismissMailAlert`).
 the banner says "notifications" rather than "emails". An entry last updated before a dismissal that
 fails after it does not raise the banner again. The failed figure here still counts it.
 
+The banner also covers mail that is not a notification. The route answers
+`{ failedCount, dismissedAt, notificationCount, otherMailCount, notConfiguredCount }`, where
+`failedCount` is the sum of the three parts. `notificationCount` is the count above.
+`otherMailCount` counts failed sends of every template except `test`, `notification` and
+`notificationDigest` (`UNCOUNTED_TEMPLATES` in `models/mail.ts`). `notConfiguredCount` counts a mail
+wanted while mail is not configured: a call of `send()` with no SMTP host, a registration refused
+for lack of a confirmation mail, and a refused password reset request. The optional welcome mail,
+the test button and the admin routes count nothing, because the administrator reads those refusals
+on the screen.
+
+Both counts live in one settings row of their own, `mailFailure`, written by
+`models/mailFailures.ts`. That is a plain module, not a registered model, so it also loads in a
+worker thread. One upsert raises a part in the database, so two processes that fail at once both
+count. A part restarts at 1 after 24 hours with no failure of its kind. The row is never read
+through `WIKI.config` and never saved with `saveToDb`, which writes a whole key from a stale copy.
+Each process counts at most one failure a second for each template and kind. The row stores counts,
+times, the last template and a reason class (`timeout`, `connection`, `auth`, `rejected`, `other`),
+and never the error text, which can name an address or a tenant. `alertSince()` builds the one start
+of the window. A part shows its whole count while its `lastAt` is at or after that start, so a run of
+failures can be older than 24 hours, and the banner says "recently" for other mail. The dismissal
+also deletes the `mailFailure` row. It links to Admin, Mail when either new part is above zero.
+
 ### 12.3 What a section may deliver
 
 `notifications.sections` lets an administrator narrow each section of Profile → Notifications for

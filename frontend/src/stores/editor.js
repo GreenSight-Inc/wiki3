@@ -109,6 +109,13 @@ export const useEditorStore = defineStore('editor', {
       return state.lastSaveTimestamp && state.lastSaveTimestamp !== state.lastChangeTimestamp
     },
     /**
+     * Whether a people list of the properties panel holds a staged edit: the sign-off, the watchers or
+     * the managers. Not tied to the editor being open, since the panel stages them without it.
+     */
+    hasStagedPeople: (state) => {
+      return state.signOff !== null || state.watchers !== null || state.managers !== null
+    },
+    /**
      * Whether something was changed that has not been saved -- `hasPendingChanges`, and a page being
      * created as well. That one never had a save, so `lastSaveTimestamp` is null there when the app
      * was opened straight onto the create route, and `hasPendingChanges` says no however much has
@@ -165,6 +172,17 @@ export const useEditorStore = defineStore('editor', {
         watchers: null,
         managers: null
       })
+    },
+    /**
+     * Drop the staged edit of one people list and nothing else, after it was applied or discarded on
+     * its own. Never `settleChanges`, which would also hide unsaved page text and the other lists.
+     *
+     * @param {'signOff' | 'watchers' | 'managers'} kind
+     */
+    discardStaged(kind) {
+      if (kind === 'signOff' || kind === 'watchers' || kind === 'managers') {
+        this.$patch({ [kind]: null })
+      }
     },
     /**
      * Take a file the author has just put into a page, to be uploaded when the page is saved.

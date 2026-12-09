@@ -88,7 +88,9 @@ const BUFFERED_CREATE_FIELDS = [...BUFFERED_FIELDS, 'path', 'locale']
  */
 export function confirmDiscardUnsaved(t) {
   const editorStore = useEditorStore()
-  if (!editorStore.isActive || !editorStore.hasUnsavedEdits) {
+  // -> A staged people list asks regardless of the editor, since the properties panel stages one
+  //    without it; `settleChanges` below drops it with the rest
+  if ((!editorStore.isActive || !editorStore.hasUnsavedEdits) && !editorStore.hasStagedPeople) {
     return Promise.resolve(true)
   }
   return new Promise((resolve) => {

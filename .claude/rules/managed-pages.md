@@ -58,6 +58,12 @@ and then only holders of `manage:pages` publish. Adding a user needs a `LIST_USE
 adding a group a `LIST_GROUPS_PERMISSIONS` rung, removing neither. 423 while the page is locked, 400
 for an idea on a feedback board.
 
+- **The Managed section stages its edit** through `StagedPeopleList.vue`, as the sign-off approvers
+  do (see [Page sign-off](page-sign-off.md)). The switch is staged with the list and enables Apply
+  changes. Apply calls `pageApplyStaged('managers')`, which sends `PUT …/managers` alone.
+  `pageSaveManagers` clears its own pending field and never calls `settleChanges`. The empty-list
+  warning reads the staged list.
+
 ## Suggestions on a managed page
 
 - **`approvals.submitPathFor`** decides: `allowContributions` off is no path at all (the veto comes

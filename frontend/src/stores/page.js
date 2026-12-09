@@ -1926,7 +1926,8 @@ export const usePageStore = defineStore('page', {
           groups: approvers.groups
         }
       })
-      editorStore.settleChanges()
+      // -> Its own pending field alone: an Apply from the panel must not hide unsaved page text
+      editorStore.discardStaged('signOff')
     },
     /**
      * PAGE SAVE - WATCHERS
@@ -1948,7 +1949,7 @@ export const usePageStore = defineStore('page', {
         }).json()
       )
       this.$patch({ watchers: resp.watchers })
-      editorStore.settleChanges()
+      editorStore.discardStaged('watchers')
     },
     /**
      * PAGE SAVE - MANAGERS
@@ -1973,7 +1974,31 @@ export const usePageStore = defineStore('page', {
         }).json()
       )
       this.$patch({ isManaged: resp.isManaged, managers: resp.managers })
-      editorStore.settleChanges()
+      editorStore.discardStaged('managers')
+    },
+    /**
+     * PAGE APPLY - STAGED PEOPLE LIST
+     *
+     * Saves the staged edit of one people list of the properties panel, through the same request the
+     * page save sends for it, and nothing else: no page fields, no other list, no version. A failure
+     * leaves the staged edit in place, since the save action clears it only once the server answered.
+     *
+     * @param {'signOff' | 'watchers' | 'managers'} kind
+     * @throws The request's failure, for the caller to report
+     */
+    async pageApplyStaged(kind) {
+      const editorStore = useEditorStore()
+      const staged = editorStore[kind]
+      if (!staged) {
+        return
+      }
+      if (kind === 'signOff') {
+        await this.pageSaveSignOff(staged)
+      } else if (kind === 'watchers') {
+        await this.pageSaveWatchers(staged)
+      } else if (kind === 'managers') {
+        await this.pageSaveManagers(staged)
+      }
     },
     /**
      * PAGE - RECORD SIGN-OFF

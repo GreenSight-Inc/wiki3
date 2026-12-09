@@ -52,6 +52,10 @@ it is; what follows is what is easy to get wrong.
   notification goes out. The deletion capture in `emit` uses the same union. Replacing the assigned
   list (`PUT …/watchers`, `manage:pages`) never touches `pageWatching`, and the bell shows only the
   personal watch.
+- **The Watchers section of the properties panel stages its edit** through `StagedPeopleList.vue`,
+  as the sign-off approvers do (see [Page sign-off](page-sign-off.md)). Apply calls
+  `pageApplyStaged('watchers')`, which sends `PUT …/watchers` alone and records no version.
+  `pageSaveWatchers` clears its own pending field and never calls `settleChanges`.
 - **One unread entry per person per `groupKey`** (a partial unique index), so forty saves are one entry
   counting to forty, and a replayed event changes nothing (`lastEventId`).
 - **Email is a window, then quiet until read.** `emailAfter` is the only thing the drain looks at, and

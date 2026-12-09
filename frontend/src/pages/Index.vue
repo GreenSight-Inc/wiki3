@@ -1621,6 +1621,14 @@ async function guardUnsavedEdits(to, from) {
   if (editorStore.ignoreRouteChange || to.path === from.path) {
     return true
   }
+  // -> Opening the editor on the page in front of the reader is not leaving it: a people list staged
+  //    in the properties panel carries into the editor, where the header Save sends it
+  if (!editorStore.isActive && to.path.startsWith('/_edit')) {
+    const editedPath = to.path.slice('/_edit'.length) || '/'
+    if (editedPath === from.path) {
+      return true
+    }
+  }
   return confirmDiscardUnsaved(t)
 }
 

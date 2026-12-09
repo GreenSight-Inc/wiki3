@@ -294,178 +294,67 @@
             <div class="text-caption">
               <em>{{ t(signOffHints[signOff.mode]) }}</em>
             </div>
-            <template v-if="signOff.mode !== `off`">
-              <w-select
-                v-if="mayListUsers"
-                :model-value="signOff.users"
-                :options="state.userOptions"
-                :label="t(`editor.props.signOffUsers`)"
-                :no-options-label="t(`editor.props.ownersNoResults`)"
-                :loading="state.ownerLookups > 0"
-                option-value="id"
-                option-label="name"
-                multiple
-                use-input
-                use-chips
-                remote-filter
-                outlined
-                dense
-                @filter="lookupUsers"
-                @update:model-value="updateSignOff({ users: $event })" />
-              <!-- -> Without a lookup rung nobody can be added, but an approver can still be removed -->
-              <template v-else>
-                <div class="text-caption text-black/54 dark:text-white/60">
-                  {{ t('editor.props.signOffNoListUsers') }}
-                </div>
-                <div v-if="signOff.users.length > 0" class="flex flex-wrap gap-1">
-                  <w-chip
-                    v-for="usr of signOff.users"
-                    :key="usr.id"
-                    :label="usr.name"
-                    :remove-label="t('editor.props.signOffRemoveApprover', { name: usr.name })"
-                    size="sm"
-                    removable
-                    @remove="removeSignOffUser(usr.id)" />
-                </div>
-              </template>
-              <w-select
-                v-if="mayListGroups"
-                :model-value="signOff.groups"
-                :options="state.groupOptions"
-                :label="t(`editor.props.signOffGroups`)"
-                :no-options-label="t(`editor.props.ownersNoResults`)"
-                :loading="state.ownerLookups > 0"
-                option-value="id"
-                option-label="name"
-                multiple
-                use-input
-                use-chips
-                remote-filter
-                outlined
-                dense
-                @filter="lookupGroups"
-                @update:model-value="updateSignOff({ groups: $event })" />
-              <template v-else>
-                <div class="text-caption text-black/54 dark:text-white/60">
-                  {{ t('editor.props.signOffNoListGroups') }}
-                </div>
-                <div v-if="signOff.groups.length > 0" class="flex flex-wrap gap-1">
-                  <w-chip
-                    v-for="grp of signOff.groups"
-                    :key="grp.id"
-                    :label="grp.name"
-                    :remove-label="t('editor.props.signOffRemoveApprover', { name: grp.name })"
-                    size="sm"
-                    removable
-                    @remove="removeSignOffGroup(grp.id)" />
-                </div>
-              </template>
-            </template>
           </template>
           <!-- -> Who signs it off is a writer's to know, and a manager's to change -->
-          <template v-else>
-            <div>
-              <w-chip
-                :label="t(signOffModeLabels[signOff.mode])"
-                size="sm"
-                color="primary"
-                text-color="white" />
-            </div>
-            <div
-              v-if="signOff.users.length + signOff.groups.length > 0"
-              class="flex flex-wrap gap-1">
-              <w-chip v-for="usr of signOff.users" :key="usr.id" :label="usr.name" size="sm" />
-              <w-chip v-for="grp of signOff.groups" :key="grp.id" :label="grp.name" size="sm" />
-            </div>
-            <div class="text-caption text-black/54 dark:text-white/60">
-              {{ t('editor.props.signOffReadOnly') }}
-            </div>
-          </template>
+          <div v-else>
+            <w-chip
+              :label="t(signOffModeLabels[signOff.mode])"
+              size="sm"
+              color="primary"
+              text-color="white" />
+          </div>
+          <!-- -> Without a lookup rung nobody can be added, but an approver can still be removed -->
+          <staged-people-list
+            :saved="signOffSaved"
+            :model-value="signOff"
+            :can-edit="mayManagePage"
+            :can-add-users="mayListUsers"
+            :can-add-groups="mayListGroups"
+            :busy="state.stagedBusy === `signOff`"
+            :other-changed="signOffModeChanged"
+            :show-list="!mayManagePage || signOff.mode !== `off`"
+            :user-options="state.userOptions"
+            :group-options="state.groupOptions"
+            :lookup-loading="state.ownerLookups > 0"
+            :users-label="t(`editor.props.signOffUsers`)"
+            :groups-label="t(`editor.props.signOffGroups`)"
+            :no-list-users="t(`editor.props.signOffNoListUsers`)"
+            :no-list-groups="t(`editor.props.signOffNoListGroups`)"
+            :read-only-note="t(`editor.props.signOffReadOnly`)"
+            @update:model-value="updateSignOff"
+            @filter-users="lookupUsers"
+            @filter-groups="lookupGroups"
+            @apply="applyStagedSignOff"
+            @discard="discardStagedSignOff" />
         </w-form>
       </w-card-section>
       <w-card-section id="refCardWatchers" v-if="showWatchersSection">
         <div class="w-section-header">{{ t('editor.props.watchers') }}</div>
         <w-form class="gap-4">
           <div class="text-caption">{{ t('editor.props.watchersHint') }}</div>
-          <template v-if="mayManagePage">
-            <w-select
-              v-if="mayListUsers"
-              :model-value="watchers.users"
-              :options="state.userOptions"
-              :label="t(`editor.props.watchersUsers`)"
-              :no-options-label="t(`editor.props.ownersNoResults`)"
-              :loading="state.ownerLookups > 0"
-              option-value="id"
-              option-label="name"
-              multiple
-              use-input
-              use-chips
-              remote-filter
-              outlined
-              dense
-              @filter="lookupUsers"
-              @update:model-value="updateWatcherUsers" />
-            <!-- -> Without a lookup rung nobody can be added, but a watcher can still be removed -->
-            <template v-else>
-              <div class="text-caption text-black/54 dark:text-white/60">
-                {{ t('editor.props.watchersNoListUsers') }}
-              </div>
-              <div v-if="watchers.users.length > 0" class="flex flex-wrap gap-1">
-                <w-chip
-                  v-for="usr of watchers.users"
-                  :key="usr.id"
-                  :label="usr.name"
-                  :remove-label="t('editor.props.watchersRemove', { name: usr.name })"
-                  size="sm"
-                  removable
-                  @remove="removeWatcherUser(usr.id)" />
-              </div>
-            </template>
-            <w-select
-              v-if="mayListGroups"
-              :model-value="watchers.groups"
-              :options="state.groupOptions"
-              :label="t(`editor.props.watchersGroups`)"
-              :no-options-label="t(`editor.props.ownersNoResults`)"
-              :loading="state.ownerLookups > 0"
-              option-value="id"
-              option-label="name"
-              multiple
-              use-input
-              use-chips
-              remote-filter
-              outlined
-              dense
-              @filter="lookupGroups"
-              @update:model-value="updateWatcherGroups" />
-            <template v-else>
-              <div class="text-caption text-black/54 dark:text-white/60">
-                {{ t('editor.props.watchersNoListGroups') }}
-              </div>
-              <div v-if="watchers.groups.length > 0" class="flex flex-wrap gap-1">
-                <w-chip
-                  v-for="grp of watchers.groups"
-                  :key="grp.id"
-                  :label="grp.name"
-                  :remove-label="t('editor.props.watchersRemove', { name: grp.name })"
-                  size="sm"
-                  removable
-                  @remove="removeWatcherGroup(grp.id)" />
-              </div>
-            </template>
-          </template>
-          <!-- -> Who is assigned is a writer's to know, and a manager's to change -->
-          <template v-else>
-            <div
-              v-if="watchers.users.length + watchers.groups.length > 0"
-              class="flex flex-wrap gap-1">
-              <w-chip v-for="usr of watchers.users" :key="usr.id" :label="usr.name" size="sm" />
-              <w-chip v-for="grp of watchers.groups" :key="grp.id" :label="grp.name" size="sm" />
-            </div>
-            <div class="text-caption text-black/54 dark:text-white/60">
-              {{ t('editor.props.watchersReadOnly') }}
-            </div>
-          </template>
+          <!-- -> Who is assigned is a writer's to know, and a manager's to change. Without a lookup
+                  rung nobody can be added, but a watcher can still be removed -->
+          <staged-people-list
+            :saved="watchersSaved"
+            :model-value="watchers"
+            :can-edit="mayManagePage"
+            :can-add-users="mayListUsers"
+            :can-add-groups="mayListGroups"
+            :busy="state.stagedBusy === `watchers`"
+            :other-changed="false"
+            :user-options="state.userOptions"
+            :group-options="state.groupOptions"
+            :lookup-loading="state.ownerLookups > 0"
+            :users-label="t(`editor.props.watchersUsers`)"
+            :groups-label="t(`editor.props.watchersGroups`)"
+            :no-list-users="t(`editor.props.watchersNoListUsers`)"
+            :no-list-groups="t(`editor.props.watchersNoListGroups`)"
+            :read-only-note="t(`editor.props.watchersReadOnly`)"
+            @update:model-value="updateWatchers"
+            @filter-users="lookupUsers"
+            @filter-groups="lookupGroups"
+            @apply="applyStagedWatchers"
+            @discard="discardStagedWatchers" />
         </w-form>
       </w-card-section>
       <!--
@@ -495,86 +384,32 @@
               </template>
               <div class="text-caption">{{ t('editor.props.managedEmpty') }}</div>
             </w-banner>
-            <w-select
-              v-if="mayListUsers"
-              :model-value="managed.users"
-              :options="state.userOptions"
-              :label="t(`editor.props.managedUsers`)"
-              :no-options-label="t(`editor.props.ownersNoResults`)"
-              :loading="state.ownerLookups > 0"
-              option-value="id"
-              option-label="name"
-              multiple
-              use-input
-              use-chips
-              remote-filter
-              outlined
-              dense
-              @filter="lookupUsers"
-              @update:model-value="updateManagerUsers" />
-            <!-- -> Without a lookup rung nobody can be added, but a manager can still be removed -->
-            <template v-else>
-              <div class="text-caption text-black/54 dark:text-white/60">
-                {{ t('editor.props.managedNoListUsers') }}
-              </div>
-              <div v-if="managed.users.length > 0" class="flex flex-wrap gap-1">
-                <w-chip
-                  v-for="usr of managed.users"
-                  :key="usr.id"
-                  :label="usr.name"
-                  :remove-label="t('editor.props.managedRemove', { name: usr.name })"
-                  size="sm"
-                  removable
-                  @remove="removeManagerUser(usr.id)" />
-              </div>
-            </template>
-            <w-select
-              v-if="mayListGroups"
-              :model-value="managed.groups"
-              :options="state.groupOptions"
-              :label="t(`editor.props.managedGroups`)"
-              :no-options-label="t(`editor.props.ownersNoResults`)"
-              :loading="state.ownerLookups > 0"
-              option-value="id"
-              option-label="name"
-              multiple
-              use-input
-              use-chips
-              remote-filter
-              outlined
-              dense
-              @filter="lookupGroups"
-              @update:model-value="updateManagerGroups" />
-            <template v-else>
-              <div class="text-caption text-black/54 dark:text-white/60">
-                {{ t('editor.props.managedNoListGroups') }}
-              </div>
-              <div v-if="managed.groups.length > 0" class="flex flex-wrap gap-1">
-                <w-chip
-                  v-for="grp of managed.groups"
-                  :key="grp.id"
-                  :label="grp.name"
-                  :remove-label="t('editor.props.managedRemove', { name: grp.name })"
-                  size="sm"
-                  removable
-                  @remove="removeManagerGroup(grp.id)" />
-              </div>
-            </template>
           </template>
-          <template v-else>
-            <div v-if="managed.isManaged">
-              <w-chip icon="la:user-shield" :label="t(`common.page.managed`)" size="sm" />
-            </div>
-            <div
-              v-if="managed.users.length + managed.groups.length > 0"
-              class="flex flex-wrap gap-1">
-              <w-chip v-for="usr of managed.users" :key="usr.id" :label="usr.name" size="sm" />
-              <w-chip v-for="grp of managed.groups" :key="grp.id" :label="grp.name" size="sm" />
-            </div>
-            <div class="text-caption text-black/54 dark:text-white/60">
-              {{ t('editor.props.managedReadOnly') }}
-            </div>
-          </template>
+          <div v-else-if="managed.isManaged">
+            <w-chip icon="la:user-shield" :label="t(`common.page.managed`)" size="sm" />
+          </div>
+          <!-- -> Without a lookup rung nobody can be added, but a manager can still be removed -->
+          <staged-people-list
+            :saved="managedSaved"
+            :model-value="managed"
+            :can-edit="pageStore.canChangeManagers"
+            :can-add-users="mayListUsers"
+            :can-add-groups="mayListGroups"
+            :busy="state.stagedBusy === `managers`"
+            :other-changed="managed.isManaged !== pageStore.isManaged"
+            :user-options="state.userOptions"
+            :group-options="state.groupOptions"
+            :lookup-loading="state.ownerLookups > 0"
+            :users-label="t(`editor.props.managedUsers`)"
+            :groups-label="t(`editor.props.managedGroups`)"
+            :no-list-users="t(`editor.props.managedNoListUsers`)"
+            :no-list-groups="t(`editor.props.managedNoListGroups`)"
+            :read-only-note="t(`editor.props.managedReadOnly`)"
+            @update:model-value="updateManaged"
+            @filter-users="lookupUsers"
+            @filter-groups="lookupGroups"
+            @apply="applyStagedManagers"
+            @discard="discardStagedManagers" />
         </w-form>
       </w-card-section>
       <w-card-section class="alt-card" id="refCardPublishState">
@@ -966,6 +801,7 @@ import PageLocaleRelationsDialog from './PageLocaleRelationsDialog.vue'
 import PageRelationDialog from './PageRelationDialog.vue'
 import PageScriptsDialog from './PageScriptsDialog.vue'
 import PageTags from './PageTags.vue'
+import StagedPeopleList from './StagedPeopleList.vue'
 
 // STORES
 
@@ -994,6 +830,8 @@ const state = reactive({
   showLifecycleRuleDialog: false,
   editLifecycleRuleIdx: null,
   editLockBusy: false,
+  // -> Which people list is being applied on its own, if any: `signOff`, `watchers` or `managers`
+  stagedBusy: null,
   // -> What is typed in the email delay field, which reaches the store only once it is valid
   notifyDelayText: pageStore.notifyDelay ?? ''
 })
@@ -1092,6 +930,11 @@ const showSignOffSection = computed(
 const signOff = computed(
   () => editorStore.signOff ?? pageStore.signOffSettings ?? { mode: 'off', users: [], groups: [] }
 )
+// -> What the server last said, against which the staged approvers are marked
+const signOffSaved = computed(
+  () => pageStore.signOffSettings ?? { mode: 'off', users: [], groups: [] }
+)
+const signOffModeChanged = computed(() => signOff.value.mode !== signOffSaved.value.mode)
 
 /*
   The assigned watchers as this panel has them: the pending edit, else what the server last said.
@@ -1108,6 +951,7 @@ const showWatchersSection = computed(
 const watchers = computed(
   () => editorStore.watchers ?? pageStore.watchers ?? { users: [], groups: [] }
 )
+const watchersSaved = computed(() => pageStore.watchers ?? { users: [], groups: [] })
 /*
   Whether the page is managed and who manages it, as this panel has them: the pending edit, else what
   the server last said. `pageStore.managers` is null for a reader the server does not tell, which is
@@ -1124,6 +968,10 @@ const managed = computed(
       groups: pageStore.managers?.groups ?? []
     }
 )
+const managedSaved = computed(() => ({
+  users: pageStore.managers?.users ?? [],
+  groups: pageStore.managers?.groups ?? []
+}))
 const signOffModeLabels = {
   off: 'editor.props.signOffModeOff',
   review: 'editor.props.signOffModeReview',
@@ -1308,12 +1156,6 @@ function updateSignOff(patch) {
   const next = { ...signOff.value, ...patch }
   editorStore.signOff = sameSignOff(next, pageStore.signOffSettings) ? null : next
 }
-function removeSignOffUser(id) {
-  updateSignOff({ users: signOff.value.users.filter((usr) => usr.id !== id) })
-}
-function removeSignOffGroup(id) {
-  updateSignOff({ groups: signOff.value.groups.filter((grp) => grp.id !== id) })
-}
 function sameSignOff(a, b) {
   if (!b || a.mode !== b.mode) {
     return false
@@ -1333,18 +1175,6 @@ function sameSignOff(a, b) {
 function updateWatchers(patch) {
   const next = { ...watchers.value, ...patch }
   editorStore.watchers = sameWatchers(next, pageStore.watchers) ? null : next
-}
-function updateWatcherUsers(users) {
-  updateWatchers({ users })
-}
-function updateWatcherGroups(groups) {
-  updateWatchers({ groups })
-}
-function removeWatcherUser(id) {
-  updateWatchers({ users: watchers.value.users.filter((usr) => usr.id !== id) })
-}
-function removeWatcherGroup(id) {
-  updateWatchers({ groups: watchers.value.groups.filter((grp) => grp.id !== id) })
 }
 function sameWatchers(a, b) {
   if (!b) {
@@ -1376,17 +1206,40 @@ function updateManaged(patch) {
 function updateManagedSwitch(isManaged) {
   updateManaged({ isManaged })
 }
-function updateManagerUsers(users) {
-  updateManaged({ users })
+
+/*
+  Apply and Discard of one people list, beside the header Save and Discard that act on everything.
+  Apply sends that list's own request and nothing else, so unsaved page text stays unsaved; a failure
+  leaves the staged edit and its marks in place. Discard drops the staged edit and sends nothing.
+*/
+async function applyStaged(kind) {
+  state.stagedBusy = kind
+  try {
+    await pageStore.pageApplyStaged(kind)
+    notify({ type: 'positive', message: t('editor.props.staged.applied') })
+  } catch (err) {
+    notify({ type: 'negative', message: apiErrorMessage(err) })
+  } finally {
+    state.stagedBusy = null
+  }
 }
-function updateManagerGroups(groups) {
-  updateManaged({ groups })
+function applyStagedSignOff() {
+  return applyStaged('signOff')
 }
-function removeManagerUser(id) {
-  updateManaged({ users: managed.value.users.filter((usr) => usr.id !== id) })
+function discardStagedSignOff() {
+  editorStore.discardStaged('signOff')
 }
-function removeManagerGroup(id) {
-  updateManaged({ groups: managed.value.groups.filter((grp) => grp.id !== id) })
+function applyStagedWatchers() {
+  return applyStaged('watchers')
+}
+function discardStagedWatchers() {
+  editorStore.discardStaged('watchers')
+}
+function applyStagedManagers() {
+  return applyStaged('managers')
+}
+function discardStagedManagers() {
+  editorStore.discardStaged('managers')
 }
 
 /*

@@ -5,6 +5,7 @@ paths:
   - "backend/api/schemas/pageSignOff.ts"
   - "backend/notifications/categories/signOff*.ts"
   - "frontend/src/components/PageSignOffDialog.vue"
+  - "frontend/src/components/StagedPeopleList.vue"
 ---
 
 # Page sign-off
@@ -37,6 +38,12 @@ what was published, after the fact, and never holds a save back.
   beside their notification emits. It asks for sign-off only while the mode is not `off` and the page
   is live now (`isLiveNow` in `helpers/publishing.ts`, the twin of `liveCondition`). A scheduled page
   whose window opens later sends nothing.
+- **The approver list shows its staged edit** through `StagedPeopleList.vue` and the pure functions
+  in `helpers/stagedList.js`, shared with the watchers and the managers: a "new" mark, a crossed-out
+  "removing" entry with Undo, and Apply changes and Discard for the section. Apply calls
+  `pageApplyStaged('signOff')`, which sends `PUT …/sign-off` alone and records no version. The mode is
+  staged with the list. `pageSaveSignOff` clears its own pending field (`editorStore.discardStaged`)
+  and never calls `settleChanges`, which would hide unsaved page text. `pageSave` settles first.
 
 ## Permissions
 

@@ -44,9 +44,14 @@ const routes = [
     beforeEnter: async (to) => {
       const pageStore = usePageStore()
       try {
-        // -> The fragment survives the redirect: `#talk` is how a notification about a comment
-        //    opens the page on its discussion
-        return { path: await pageStore.pageById(to.params.pageId), hash: to.hash }
+        // -> The fragment and the query survive the redirect: `#talk` is how a notification about a
+        //    comment opens the page on its discussion, and `?compare=` how a change summary opens it on
+        //    the history overlay
+        return {
+          path: await pageStore.pageById(to.params.pageId),
+          hash: to.hash,
+          query: to.query
+        }
       } catch {
         return '/_error/notfound'
       }

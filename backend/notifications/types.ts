@@ -100,7 +100,11 @@ export interface NotificationEventData {
   /** `feedback:status`: where the idea was, and where it is now. */
   statusFrom?: string
   statusTo?: string
-  /** `page:signOff*`: the version to sign, or the one changes were asked for on. */
+  /**
+   * `page:edit` and `page:rename`: the version the change recorded. `page:signOff*`: the version to
+   * sign, or the one changes were asked for on. An event written before page events carried one has
+   * none, and its entry has no change summary.
+   */
   versionId?: string
   /** `page:signOffChanges`: who saved that version, who is told along with the page owners. */
   versionAuthorId?: string | null
@@ -183,6 +187,38 @@ export interface NotificationCategory {
    * that sets this; a page without a value, or one already deleted, falls to the instance delay.
    */
   usesPageEmailDelay?: boolean
+  /**
+   * Page permissions a recipient does not need in order to be told, but that unlock more of the
+   * entry: every one of them, checked per group set like `access`. Today `read:history`, which is
+   * what the change summary (`canCompare`, `versionId`, `fromVersionId`) is written for. The summary
+   * is written only when the event carries a `versionId` and `baseline` answers for the recipient.
+   */
+  holds?: readonly string[]
+  /**
+   * The version each recipient's comparison starts from, for the recipients who hold every
+   * permission in `holds`: a version id, or null for the empty page. A recipient left out of the map
+   * gets no summary, which is how a first-time approver gets the plain request.
+   */
+  baseline?: (
+    event: NotificationEvent,
+    userIds: string[],
+    ctx: BaselineContext
+  ) => Promise<Map<string, string | null>>
+  /**
+   * Keys of the entry `data` that an unread entry keeps from the first event it absorbed rather than
+   * taking from the latest one. `watchedPage` keeps `fromVersionId`, so that its summary runs from
+   * before the first change the person has not read.
+   */
+  keepFirst?: readonly string[]
+}
+
+/** What a category's `baseline` may ask of the fan-out run, memoized per event. */
+export interface BaselineContext {
+  /**
+   * The version of the page just before the event's version, by `(versionDate, id)`. Null when the
+   * event version is the first one, or no longer exists.
+   */
+  predecessorOf: (event: NotificationEvent) => Promise<string | null>
 }
 
 /** The page an event is about, in the form an access rule is checked against. */

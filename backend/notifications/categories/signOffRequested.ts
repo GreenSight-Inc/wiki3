@@ -1,3 +1,5 @@
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { pageHistory as pageHistoryTable, pageSignOffs as signOffsTable } from '../../db/schema.ts'
 import { approversOf } from '../recipients.ts'
 import { snapshotOf } from '../snapshot.ts'
 import type { NotificationCategory } from '../types.ts'
@@ -24,5 +26,40 @@ export const signOffRequested: NotificationCategory = {
     variant: event.data.variant,
     pageId: event.data.page!.id,
     data: snapshotOf(event)
-  })
+  }),
+  holds: ['read:history'],
+  /*
+    The newest version each approver signed that is older than the one now asked for. Read for every
+    event rather than kept from the first, so an approver who signs between two publishes is compared
+    from what they signed. A verdict asking for changes is not a signature, and the inner join drops a
+    version the history purge deleted, so the next older signature counts. Nobody left: a first-time
+    approver, who gets the plain request.
+  */
+  baseline: async (event, userIds) => {
+    const pageId = event.data.page?.id
+    const versionId = event.data.versionId
+    if (!pageId || !versionId) {
+      return new Map()
+    }
+    const rows = await WIKI.db
+      .selectDistinctOn([signOffsTable.userId], {
+        userId: signOffsTable.userId,
+        versionId: pageHistoryTable.id
+      })
+      .from(signOffsTable)
+      .innerJoin(pageHistoryTable, eq(pageHistoryTable.id, signOffsTable.versionId))
+      .where(
+        and(
+          eq(signOffsTable.pageId, pageId),
+          inArray(signOffsTable.userId, userIds),
+          eq(signOffsTable.verdict, 'signed'),
+          eq(pageHistoryTable.pageId, pageId),
+          sql`(${pageHistoryTable.versionDate}, ${pageHistoryTable.id}) < (
+            SELECT ev."versionDate", ev.id FROM ${pageHistoryTable} ev WHERE ev.id = ${versionId}
+          )`
+        )
+      )
+      .orderBy(signOffsTable.userId, desc(pageHistoryTable.versionDate), desc(pageHistoryTable.id))
+    return new Map<string, string | null>(rows.map((row) => [row.userId, row.versionId]))
+  }
 }

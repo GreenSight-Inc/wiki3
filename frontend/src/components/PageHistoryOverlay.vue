@@ -755,6 +755,10 @@ function disposeEditor() {
 }
 
 async function load() {
+  // -> A pair named by a compare link (`MainOverlayDialog.vue`), read once and cleared, as
+  //    `PageSourceOverlay.vue` does with its options
+  const compare = siteStore.overlayOpts?.compare ?? null
+  siteStore.overlayOpts = {}
   state.loading++
   state.notice = ''
   try {
@@ -767,6 +771,9 @@ async function load() {
     // -> The live version against the one before it: the change the page is carrying right now
     state.bId = state.versions[0].id
     state.aId = state.versions[1]?.id ?? null
+    if (compare) {
+      applyComparePair(compare)
+    }
   } catch (err) {
     const caption = apiErrorMessage(err)
     state.notice = caption
@@ -778,6 +785,22 @@ async function load() {
   } finally {
     state.loading--
   }
+}
+
+/**
+ * Put the two sides on a pair from a link, when both are in this page's own list: a version of
+ * another page, or one the history purge removed, is never found, and the default pair stays.
+ *
+ * @param {{ from: ?string, to: string }} pair `from` null is the empty page.
+ */
+function applyComparePair({ from, to }) {
+  const has = (id) => state.versions.some((v) => v.id === id)
+  if (!has(to) || (from !== null && !has(from))) {
+    notify({ type: 'warning', message: t('history.compareNotFound') })
+    return
+  }
+  state.bId = to
+  state.aId = from
 }
 
 // MOUNTED

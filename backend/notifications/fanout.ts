@@ -3,6 +3,7 @@ import {
   groups as groupsTable,
   notificationEvents as eventsTable,
   notifications as notificationsTable,
+  pageHistory as pageHistoryTable,
   pages as pagesTable,
   userGroups as userGroupsTable,
   userNotificationPrefs as prefsTable,
@@ -16,7 +17,7 @@ import type { GroupRule } from '../models/groups.ts'
 import { categoriesFor, deliveryFor } from './index.ts'
 import { enqueueOnce } from './queue.ts'
 import { rulePageOf } from './types.ts'
-import type { NotificationCategory, NotificationEvent } from './types.ts'
+import type { BaselineContext, NotificationCategory, NotificationEvent } from './types.ts'
 
 /**
  * The fan-out: turning what happened into who is told.
@@ -67,7 +68,7 @@ interface Recipient {
  * Everything one run reads once and every batch uses: the groups' rules and permissions, and the
  * memo of access decisions made against them.
  */
-class RunContext {
+class RunContext implements BaselineContext {
   groups = new Map<string, GroupAccess>()
   /**
    * Access decisions, keyed by permission, page and the set of groups asking.
@@ -81,6 +82,8 @@ class RunContext {
   mailConfigured = false
   /** The soonest `emailAfter` this run wrote, which is when the mail run is asked for. */
   earliestEmailAfter: Date | null = null
+  /** The version before each event's version, by event id: one query per event, however many ask. */
+  predecessors = new Map<string, Promise<string | null>>()
 
   async load(): Promise<void> {
     const rows = await WIKI.db
@@ -131,6 +134,100 @@ class RunContext {
     this.decisions.set(key, allowed)
     return allowed
   }
+
+  /**
+   * The version of the page just before the event's version: the newest history row of the page
+   * that sorts before it by `(versionDate, id)`, the order `latestVersionId` uses, since a version id
+   * is random and says nothing about which came first. Null when the event version is the page's
+   * first, which compares from the empty page, and when it is gone or the event names none.
+   */
+  predecessorOf(event: NotificationEvent): Promise<string | null> {
+    const known = this.predecessors.get(event.id)
+    if (known) {
+      return known
+    }
+    const pending = previousVersionOf(event)
+    this.predecessors.set(event.id, pending)
+    return pending
+  }
+}
+
+async function previousVersionOf(event: NotificationEvent): Promise<string | null> {
+  const versionId = event.data.versionId
+  const pageId = event.data.page?.id
+  if (!versionId || !pageId) {
+    return null
+  }
+  const result = await WIKI.db.execute(sql`
+    SELECT h.id FROM ${pageHistoryTable} h
+    WHERE h."pageId" = ${pageId}
+      AND (h."versionDate", h.id) < (
+        SELECT ev."versionDate", ev.id FROM ${pageHistoryTable} ev WHERE ev.id = ${versionId}
+      )
+    ORDER BY h."versionDate" DESC, h.id DESC
+    LIMIT 1
+  `)
+  return ((result.rows as any[])[0]?.id as string | undefined) ?? null
+}
+
+/**
+ * The entry `data` each recipient gets: the category's snapshot, plus the change summary for whoever
+ * holds every permission in `holds` when the event carries a version and `baseline` answers for them.
+ * Everybody else gets the snapshot alone, exactly as before there was a summary.
+ */
+async function dataByRecipient(
+  ctx: RunContext,
+  event: NotificationEvent,
+  category: NotificationCategory,
+  recipients: Recipient[],
+  data: Record<string, unknown>
+): Promise<Map<string, Record<string, unknown>>> {
+  const result = new Map<string, Record<string, unknown>>()
+  const versionId = event.data.versionId
+  const holds = category.holds
+  if (!versionId || !holds || !category.baseline) {
+    return result
+  }
+  const holders = recipients
+    .filter((r) => holds.every((permission) => ctx.mayAccess(event, permission, r.groupIds)))
+    .map((r) => r.id)
+  if (holders.length < 1) {
+    return result
+  }
+  const baselines = await category.baseline(event, holders, ctx)
+  for (const id of holders) {
+    if (baselines.has(id)) {
+      result.set(id, {
+        ...data,
+        canCompare: true,
+        versionId,
+        fromVersionId: baselines.get(id) ?? null
+      })
+    }
+  }
+  return result
+}
+
+/**
+ * The part of an upsert's `data` that an unread entry keeps from the first event it absorbed: each
+ * key of `keepFirst` as the entry already holds it, else as the new event brings it, else absent.
+ * Absent rather than JSON null, since a null `fromVersionId` means the empty page.
+ */
+function keptFirstSql(keys: readonly string[] | undefined) {
+  if (!keys || keys.length < 1) {
+    return sql`'{}'::jsonb`
+  }
+  return sql.join(
+    keys.map(
+      (key) => sql`CASE
+        WHEN ${notificationsTable.data} ? ${key}::text
+        THEN jsonb_build_object(${key}::text, ${notificationsTable.data} -> ${key}::text)
+        WHEN excluded.data ? ${key}::text
+        THEN jsonb_build_object(${key}::text, excluded.data -> ${key}::text)
+        ELSE '{}'::jsonb END`
+    ),
+    sql` || `
+  )
 }
 
 /**
@@ -335,6 +432,7 @@ async function deliverBatch(
   const groupKey = category.groupKey(event)
   const siteId = category.scope === 'site' ? event.siteId : null
   const emailAfter = emailAfterFor(ctx, category.usesPageEmailDelay ? pageDelaySeconds : undefined)
+  const summaries = await dataByRecipient(ctx, event, category, recipients, entry.data)
   let anyEmail = false
 
   const values = recipients.map((r) => {
@@ -351,7 +449,7 @@ async function deliverBatch(
       pageId: entry.pageId ?? null,
       commentId: entry.commentId ?? null,
       actorId: event.actorId,
-      data: entry.data,
+      data: summaries.get(r.id) ?? entry.data,
       lastEventId: event.id,
       inApp: chosen.inApp,
       emailState: email ? 'pending' : 'none',
@@ -386,7 +484,7 @@ async function deliverBatch(
               coalesce(${notificationsTable.data} -> 'variants', '[]'::jsonb) ||
               coalesce(excluded.data -> 'variants', '[]'::jsonb)
             ) AS v
-          ))`,
+          )) || ${keptFirstSql(category.keepFirst)}`,
           lastEventId: sql`excluded."lastEventId"`,
           inApp: sql`excluded."inApp"`,
           emailState: sql`CASE

@@ -2927,7 +2927,8 @@ class Pages {
         data: {
           variant: variants[0]!,
           variants,
-          page: WIKI.models.notifications.pageSnapshot(updated)
+          page: WIKI.models.notifications.pageSnapshot(updated),
+          ...(versionId && { versionId })
         }
       })
     }
@@ -3210,7 +3211,8 @@ class Pages {
         variant: 'moved',
         page: WIKI.models.notifications.pageSnapshot(moved),
         previousPath: page.path,
-        previousLocale: page.locale
+        previousLocale: page.locale,
+        ...(versionId && { versionId })
       }
     })
     // -> A move records a version too, which clears the sign-off like any other

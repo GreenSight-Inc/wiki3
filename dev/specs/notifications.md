@@ -604,6 +604,16 @@ with `mail.siteFor(siteId)`, the drain from the `sites` rows it reads once per r
 locales model imported directly. It caches through `WIKI.cache`, which a worker does not have, so the
 drain gives each run a fresh one: a worker thread outlives many runs and never hears `reloadLocales`.
 
+**A change summary.** A `watchedPage` or `signOffRequested` entry written for a recipient who held
+`read:history` on the page carries `data.canCompare`, `data.versionId` and `data.fromVersionId` (null
+for the empty page), decided per group set at fan-out by the category's `holds` and `baseline`. The
+watcher's baseline is the version before the first change the unread entry absorbed, kept by
+`keepFirst`; an approver's is the newest version they signed. The mail drain counts the stats line
+at send time (`notifications/changeStats.ts`, with fixed limits, once per pair per run, for the
+first ten entries of a mail) and adds a compare link to `/i/<pageId>?compare=<from>,<to>`, which
+opens the history overlay; the inbox shows the link alone. Still no page content: counts and ids. See
+[Notifications](../../.claude/rules/notifications.md).
+
 **A worker's settings go stale.** A worker thread reads the settings table once, when it first opens
 the database, and does not hear `reloadConfig`. Both notification tasks therefore re-read it at the
 start of every run (`refreshWorkerConfig`), or mail configured after the thread started would never

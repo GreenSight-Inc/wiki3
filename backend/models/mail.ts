@@ -1,5 +1,6 @@
 import { createTransport } from 'nodemailer'
 import type { Transporter } from 'nodemailer'
+import type { ChangeStats } from '../notifications/changeStats.ts'
 import { locales } from './locales.ts'
 import type { Translator } from './locales.ts'
 
@@ -80,6 +81,13 @@ export interface MailNotificationEntry {
   origin?: string
   /** Where the entry leads. */
   url: string
+  /**
+   * The change summary, for a recipient who held `read:history` when told: the stats line (null when
+   * the mail is past the entries that carry one) and the link that compares the two versions. `since`
+   * says whether the comparison runs from the last change the person read or from the version an
+   * approver signed.
+   */
+  changes?: { stats: ChangeStats | null; compareUrl: string; since: 'update' | 'signed' }
 }
 
 export interface MailNotificationData {
@@ -115,8 +123,17 @@ interface MailContent {
    * A list of things, each leading somewhere — what a digest is made of. Drawn after the paragraphs
    * and before the action.
    */
-  items?: { text: string; detail?: string; url: string }[]
+  items?: {
+    text: string
+    detail?: string
+    url: string
+    /** A second link on the item, drawn under its detail: the compare link of a digest entry. */
+    compareUrl?: string
+    compareLabel?: string
+  }[]
   action?: { label: string; url: string }
+  /** A lesser link drawn under the action, as a plain link rather than a second button. */
+  secondary?: { label: string; url: string }
   footer: string
   /** Small links under the footer: where a notification mail says how to stop receiving it. */
   links?: { label: string; url: string }[]
@@ -365,7 +382,7 @@ function escapeHtml(str: string): string {
  * punctuation at the wrong end, unless the cell that survives carries the direction itself.
  */
 function htmlShell(
-  { title, body, items, action, footer, links }: MailContent,
+  { title, body, items, action, secondary, footer, links }: MailContent,
   site: MailSite,
   isRTL: boolean
 ): string {
@@ -396,6 +413,9 @@ function htmlShell(
             (item.detail
               ? `<div style="margin-top:4px;font-size:13px;line-height:1.5;color:#78909c;">${escapeHtml(item.detail)}</div>`
               : '') +
+            (item.compareUrl && item.compareLabel
+              ? `<div style="margin-top:4px;font-size:13px;line-height:1.5;"><a href="${escapeHtml(item.compareUrl)}" style="color:#1976d2;">${escapeHtml(item.compareLabel)}</a></div>`
+              : '') +
             '</td></tr>'
         )
         .join('') +
@@ -408,6 +428,9 @@ function htmlShell(
       //    written in the language around it, and bidi reordering makes one unreadable.
       `<p dir="ltr" style="margin:0 0 16px;font-size:12px;line-height:1.6;color:#78909c;word-break:break-all;text-align:${align};">${escapeHtml(action.url)}</p>`
     : ''
+  const lesser = secondary
+    ? `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;"><a href="${escapeHtml(secondary.url)}" style="color:#1976d2;">${escapeHtml(secondary.label)}</a></p>`
+    : ''
   return [
     '<!DOCTYPE html>',
     `<html dir="${dir}"><body dir="${dir}" style="margin:0;padding:24px;background:#eceff1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">`,
@@ -418,6 +441,7 @@ function htmlShell(
     paragraphs,
     list,
     button,
+    lesser,
     `<p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #eceff1;font-size:12px;line-height:1.6;color:#90a4ae;">${escapeHtml(footer)}</p>`,
     links?.length
       ? `<p style="margin:8px 0 0;font-size:12px;line-height:1.6;color:#90a4ae;">${links
@@ -445,7 +469,7 @@ function htmlShell(
  * the HTML one for the same reason.
  */
 function textBody(
-  { title, body, items, action, footer, links }: MailContent,
+  { title, body, items, action, secondary, footer, links }: MailContent,
   site: MailSite
 ): string {
   return [
@@ -453,9 +477,17 @@ function textBody(
     title,
     ...body,
     ...(items ?? []).map((item) =>
-      [`- ${item.text}`, ...(item.detail ? [`  ${item.detail}`] : []), `  ${item.url}`].join('\n')
+      [
+        `- ${item.text}`,
+        ...(item.detail ? [`  ${item.detail}`] : []),
+        `  ${item.url}`,
+        ...(item.compareUrl && item.compareLabel
+          ? [`  ${item.compareLabel}: ${item.compareUrl}`]
+          : [])
+      ].join('\n')
     ),
     ...(action ? [action.url] : []),
+    ...(secondary ? [`${secondary.label}: ${secondary.url}`] : []),
     footer,
     ...(links ?? []).map((link) => `${link.label}: ${link.url}`)
   ].join('\n\n')
@@ -804,6 +836,27 @@ class Mail {
         ...(entry.count > 1 ? [t('notifications.count', { count: entry.count })] : []),
         ...(entry.origin ? [t(`notifications.origin.${entry.origin}`)] : [])
       ].join(' · ')
+    // -> The stats line of a change summary, or nothing past the entries of a mail that carry one
+    const statsOf = (entry: MailNotificationEntry) => {
+      const stats = entry.changes?.stats
+      if (!stats) {
+        return ''
+      }
+      if (stats === 'none') {
+        return t('notifications.changes.statsNone')
+      }
+      if (stats === 'tooLarge') {
+        return t('notifications.changes.statsTooLarge')
+      }
+      const { added, removed, sections } = stats
+      return stats.approximate
+        ? t('notifications.changes.statsApproximate', { added, removed })
+        : t('notifications.changes.stats', { added, removed, sections })
+    }
+    const compareLabelOf = (entry: MailNotificationEntry) =>
+      entry.changes?.since === 'signed'
+        ? t('mail.notification.compareSinceSigned')
+        : t('mail.notification.compare')
     // -> What stands where the comment would be quoted: its text, or why it is not there
     const quoteOf = (entry: MailNotificationEntry) =>
       entry.excerptWithheld
@@ -824,11 +877,19 @@ class Mail {
       return {
         subject: t('mail.notification.subject', { siteName, message }),
         title: message,
-        body: [quoteOf(entry), detail].filter(Boolean),
+        body: [
+          entry.changes?.since === 'signed' ? t('notifications.changes.sinceSigned') : '',
+          quoteOf(entry),
+          detail,
+          statsOf(entry)
+        ].filter(Boolean),
         action: {
           label: t(`mail.notification.actions.${entry.category}`),
           url: entry.url
         },
+        ...(entry.changes && {
+          secondary: { label: compareLabelOf(entry), url: entry.changes.compareUrl }
+        }),
         footer,
         links
       }
@@ -840,8 +901,16 @@ class Mail {
       title: t('mail.notificationDigest.title', { siteName }),
       body: [t('mail.notificationDigest.body', { count: total })],
       items: d.entries.map((entry) => {
-        const detail = [quoteOf(entry), detailOf(entry)].filter(Boolean).join(' — ')
-        return { text: describe(entry), url: entry.url, ...(detail && { detail }) }
+        const detail = [quoteOf(entry), detailOf(entry), statsOf(entry)].filter(Boolean).join(' — ')
+        return {
+          text: describe(entry),
+          url: entry.url,
+          ...(detail && { detail }),
+          ...(entry.changes && {
+            compareUrl: entry.changes.compareUrl,
+            compareLabel: compareLabelOf(entry)
+          })
+        }
       }),
       action: {
         label:

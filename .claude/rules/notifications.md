@@ -14,6 +14,8 @@ paths:
   - "frontend/src/pages/Unsubscribe.vue"
   - "frontend/src/stores/notifications.js"
   - "frontend/src/components/MailAlertBanner.vue"
+  - "frontend/src/pages/InboxMessages.vue"
+  - "frontend/src/helpers/compareUrl.js"
 ---
 
 # Notifications
@@ -78,6 +80,17 @@ it is; what follows is what is easy to get wrong.
   current approvers, emitted by `pageSignOff.versionRecorded` only for a live page) and
   `signOffChangesRequested` (`page:signOffChanges`, to the version's author and the page owners). See
   [Page sign-off](./page-sign-off.md).
+- **A change summary rides on `data.versionId`, `data.fromVersionId` and `data.canCompare`**, in the
+  mail (a stats line and a compare link) and the inbox (the link alone). The fan-out writes the three
+  only for a recipient who holds every permission of the category's `holds` (`read:history` on
+  `watchedPage` and `signOffRequested`), checked per group set like `access`, when the event carries
+  a `versionId` and the category's `baseline` answers for that person. Everybody else gets the entry
+  as it always was. `keepFirst` keeps a key from the first event an unread entry absorbed, which is
+  how a watcher's `fromVersionId` stays the version before the first unread change. The mail drain
+  counts the stats at send time with fixed limits (`notifications/changeStats.ts`), never the request
+  path or the fan-out, and skips the summary for a page behind a password or a purged version. The
+  link is `/i/<pageId>?compare=<from>,<to>`, an empty `from` being the empty page, which
+  `MainOverlayDialog.vue` turns into the history overlay for a reader with `read:history` there.
 - **A section can be narrowed instance-wide** — `notifications.sections`, each `off` / `inApp` /
   `email` — as a master switch that never touches `userNotificationPrefs`. Anything new that acts on a
   person's choice asks `deliveryFor(section)` as well, as the Profile screen, `emit()`, the fan-out and

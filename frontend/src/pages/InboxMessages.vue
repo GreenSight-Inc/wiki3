@@ -120,6 +120,16 @@
                     &middot; /{{ entry.data.page.path }}
                   </template>
                 </w-item-label>
+                <!-- -> The change summary's link, for an entry written while the reader held
+                     `read:history`. No stats line: counting them would make the inbox a diff per row -->
+                <w-item-label v-if="compareTargetOf(entry)" caption>
+                  <a
+                    class="text-primary"
+                    :href="router.resolve(compareTargetOf(entry)).href"
+                    @click.stop.prevent="openCompare(entry)">
+                    {{ compareLabelOf(entry) }}
+                  </a>
+                </w-item-label>
               </w-item-section>
               <w-item-section side>
                 <div class="flex flex-nowrap items-center">
@@ -175,6 +185,7 @@ import { useDark } from '@/composables/dark'
 import { useMeta } from '@/composables/meta'
 import { notify } from '@/composables/notify'
 import { apiErrorMessage } from '@/helpers/apiError'
+import { compareLink } from '@/helpers/compareUrl'
 import { relativeDate } from '@/helpers/datetime'
 
 import { useNotificationsStore } from '@/stores/notifications'
@@ -284,6 +295,35 @@ function targetOf(entry) {
     path: `/i/${entry.pageId}`,
     hash: DISCUSSION_CATEGORIES.has(entry.category) ? '#talk' : ''
   }
+}
+
+/**
+ * Where an entry's change summary leads: the page with the history overlay on the two versions, as
+ * the mail's compare link does. Null for an entry without one.
+ */
+function compareTargetOf(entry) {
+  if (!entry.pageId || entry.data.canCompare !== true || !entry.data.versionId) {
+    return null
+  }
+  return compareLink(entry.pageId, entry.data.fromVersionId ?? null, entry.data.versionId)
+}
+
+function compareLabelOf(entry) {
+  return entry.category === 'signOffRequested'
+    ? t('notifications.changes.compareSinceSigned')
+    : t('notifications.changes.compare')
+}
+
+/** Follow an entry's compare link, marking it read on the way, as `open` does. */
+function openCompare(entry) {
+  const target = compareTargetOf(entry)
+  if (!target) {
+    return
+  }
+  if (!entry.isRead) {
+    markRead(entry)
+  }
+  router.push(target)
 }
 
 async function reload() {

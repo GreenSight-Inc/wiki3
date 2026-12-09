@@ -10,6 +10,8 @@ import {
 import { locales } from '../models/locales.ts'
 import { mail, mailSiteOf } from '../models/mail.ts'
 import type { MailNotificationEntry } from '../models/mail.ts'
+import { STATS_MAX_PER_MAIL, changeStats } from './changeStats.ts'
+import type { ChangeStatsMemo } from './changeStats.ts'
 import { NOTIFICATION_CATEGORIES, deliveryFor, isCategoryKey } from './index.ts'
 import { enqueueOnce } from './queue.ts'
 import { createUnsubscribeToken } from './unsubscribe.ts'
@@ -64,6 +66,13 @@ interface DueRow {
   inApp: boolean
   /** Whether the page is behind a password now. False where the page has gone. */
   isProtected: boolean
+  /**
+   * The change summary the fan-out wrote, for a recipient who held `read:history` when told: the two
+   * versions to compare, the first null for the empty page. All three absent otherwise.
+   */
+  canCompare: boolean
+  versionId: string | null
+  fromVersionId: string | null | undefined
 }
 
 /**
@@ -106,7 +115,56 @@ function urlOf(baseUrl: string, row: DueRow): string {
   return `${baseUrl}/i/${row.pageId}${section?.section === 'discussions' ? '#talk' : ''}`
 }
 
-function entryOf(baseUrl: string, row: DueRow): MailNotificationEntry {
+/**
+ * The change summary of an entry: the compare link, and the stats line while `withStats` holds. None
+ * for an entry without one, for a page that has gone, and for a page behind a password now, which a
+ * mail never describes. None either when a version has been purged since, which the link could no
+ * longer open.
+ */
+async function changesOf(
+  baseUrl: string,
+  row: DueRow,
+  withStats: boolean,
+  memo: ChangeStatsMemo
+): Promise<MailNotificationEntry['changes']> {
+  if (
+    !row.canCompare ||
+    !row.versionId ||
+    row.fromVersionId === undefined ||
+    !row.pageId ||
+    row.isProtected
+  ) {
+    return undefined
+  }
+  let stats: Awaited<ReturnType<typeof changeStats>> | null = null
+  if (withStats) {
+    try {
+      stats = await changeStats(row.fromVersionId, row.versionId, memo)
+    } catch (err: any) {
+      // -> The mail still goes, with the link alone: a count is not worth losing the notification
+      WIKI.logger.debug(`Failed to count the change summary of ${row.versionId}: ${err.message}`)
+    }
+  }
+  if (stats === 'missing') {
+    WIKI.logger.debug(
+      `Skipped the change summary of ${row.fromVersionId ?? 'the empty page'} to ${row.versionId}: a version no longer exists`
+    )
+    return undefined
+  }
+  return {
+    stats,
+    compareUrl: `${baseUrl}/i/${row.pageId}?compare=${row.fromVersionId ?? ''},${row.versionId}`,
+    since: row.category === 'signOffRequested' ? 'signed' : 'update'
+  }
+}
+
+async function entryOf(
+  baseUrl: string,
+  row: DueRow,
+  withStats: boolean,
+  memo: ChangeStatsMemo
+): Promise<MailNotificationEntry> {
+  const changes = await changesOf(baseUrl, row, withStats, memo)
   return {
     category: row.category,
     variant: row.variant,
@@ -122,7 +180,8 @@ function entryOf(baseUrl: string, row: DueRow): MailNotificationEntry {
       row.data.excerpt &&
       (row.isProtected ? { excerptWithheld: true } : { excerpt: row.data.excerpt })),
     ...(row.data.origin && { origin: row.data.origin }),
-    url: urlOf(baseUrl, row)
+    url: urlOf(baseUrl, row),
+    ...(changes && { changes })
   }
 }
 
@@ -190,7 +249,10 @@ async function claim(pair: { userId: string; siteId: string | null }): Promise<D
       commentId: row.commentId,
       data: row.data ?? {},
       inApp: row.inApp,
-      isProtected: row.isProtected === true
+      isProtected: row.isProtected === true,
+      canCompare: row.data?.canCompare === true,
+      versionId: row.data?.versionId ?? null,
+      fromVersionId: row.data?.fromVersionId
     }))
 }
 
@@ -244,7 +306,8 @@ async function skip(userId: string, ids: string[], reason: string): Promise<void
  */
 async function sendTo(
   pair: { userId: string; siteId: string | null },
-  sites: Map<string, SiteInfo>
+  sites: Map<string, SiteInfo>,
+  memo: ChangeStatsMemo
 ): Promise<boolean> {
   const rows = await claim(pair)
   if (rows.length < 1) {
@@ -299,6 +362,12 @@ async function sendTo(
   const listed = sending.slice(0, DIGEST_MAX_ENTRIES)
   const categories = [...new Set(sending.map((row) => row.category))]
   const token = createUnsubscribeToken({ userId: pair.userId, categories })
+  // -> Stats for the first few entries only, and the compare link for every one, so a long digest
+  //    costs a bounded number of counts
+  const entries: MailNotificationEntry[] = []
+  for (const [index, row] of listed.entries()) {
+    entries.push(await entryOf(baseUrl, row, index < STATS_MAX_PER_MAIL, memo))
+  }
   try {
     await mail.send({
       site: mailSiteOf(site.id, site.config, baseUrl),
@@ -307,7 +376,7 @@ async function sendTo(
       locale: (user.prefs as Record<string, any>)?.locale,
       data: {
         baseUrl,
-        entries: listed.map((row) => entryOf(baseUrl, row)),
+        entries,
         more: sending.length - listed.length,
         manageUrl: `${baseUrl}/_profile/notifications`,
         unsubscribeUrl: `${baseUrl}/_unsubscribe?t=${token}`
@@ -375,6 +444,8 @@ export async function sendPendingMail(signal: AbortSignal): Promise<void> {
   await locales.getLocales()
   const sites = await loadSites()
   const batchSize = Number(WIKI.config.notifications?.mailBatchSize) || DEFAULT_BATCH_SIZE
+  // -> One run's counts, so a pair of versions many people are told about is counted once
+  const memo: ChangeStatsMemo = new Map()
 
   /*
     One pass over a batch of recipients, not a loop until nothing is left: a pair another instance is
@@ -387,7 +458,7 @@ export async function sendPendingMail(signal: AbortSignal): Promise<void> {
       break
     }
     try {
-      if (await sendTo(pair, sites)) {
+      if (await sendTo(pair, sites, memo)) {
         sent++
       }
     } catch (err: any) {

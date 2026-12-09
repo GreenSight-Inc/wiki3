@@ -28,5 +28,17 @@ export const watchedPage: NotificationCategory = {
     data: snapshotOf(event)
   }),
   // -> A page edited in bursts may ask its watchers to wait longer, so the burst is one email
-  usesPageEmailDelay: true
+  usesPageEmailDelay: true,
+  // -> The change summary is history: the same versions the history overlay shows on this permission
+  holds: ['read:history'],
+  /*
+    Since the person last read the page: the version before the first change the unread entry
+    absorbed, which `keepFirst` holds on to while later changes join it. Reading the page closes the
+    entry, so the next change starts a new one from the version that was read.
+  */
+  baseline: async (event, userIds, ctx) => {
+    const from = await ctx.predecessorOf(event)
+    return new Map(userIds.map((id) => [id, from]))
+  },
+  keepFirst: ['fromVersionId']
 }

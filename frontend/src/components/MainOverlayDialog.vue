@@ -10,11 +10,16 @@
 </template>
 
 <script setup>
-import { defineAsyncComponent, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { defineAsyncComponent, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 
+import { notify } from '@/composables/notify'
+import { compareFromRoute, withoutCompare } from '../helpers/compareUrl'
 import { glossaryFromRoute } from '../helpers/glossaryUrl'
+import { usePageStore } from '../stores/page'
 import { useSiteStore } from '../stores/site'
+import { useUserStore } from '../stores/user'
 
 import LoadingGeneric from './LoadingGeneric.vue'
 
@@ -67,9 +72,13 @@ const overlays = {
 
 // STORES
 
+const pageStore = usePageStore()
 const siteStore = useSiteStore()
+const userStore = useUserStore()
 
 const route = useRoute()
+const router = useRouter()
+const { t } = useI18n()
 
 /*
   `?glossary=<name>` opens the glossary over whatever this is mounted under (spec §7). Here because
@@ -93,6 +102,46 @@ watch(
       siteStore.openGlossary({ name: wanted.name || null, locale: wanted.locale })
     }
   },
+  { immediate: true }
+)
+
+/*
+  `?compare=<from>,<to>` opens the history overlay on two versions side by side: the link a change
+  summary carries, `/i/<pageId>?compare=…`. It waits for the page at this route to have loaded, since
+  the versions are that page's and so is the permission: `read:history` at the page in front of the
+  reader, which is what the history routes check. Without it the overlay never opens and nothing about
+  a version is asked for. Either way the parameter is taken out, so a reload or Back does not ask again.
+*/
+const loadedForPath = ref(null)
+pageStore.$onAction(({ name, after }) => {
+  if (name === 'pageLoad') {
+    after(() => {
+      loadedForPath.value = route.path
+    })
+  }
+})
+
+function openCompareFromRoute() {
+  const wanted = compareFromRoute(route)
+  if (!wanted || !pageStore.id || loadedForPath.value !== route.path) {
+    return
+  }
+  // -> A control over the page in front of the reader: the page permissions here, with
+  //    `manage:system` as a wildcard
+  if (
+    userStore.permissions.includes('manage:system') ||
+    userStore.pagePermissions.includes('read:history')
+  ) {
+    siteStore.$patch({ overlay: 'PageHistory', overlayOpts: { compare: wanted } })
+  } else {
+    notify({ type: 'warning', message: t('history.compareNoAccess') })
+  }
+  router.replace({ query: withoutCompare(route.query), hash: route.hash })
+}
+
+watch(
+  () => [compareFromRoute(route), loadedForPath.value, pageStore.id, userStore.pagePermissions],
+  openCompareFromRoute,
   { immediate: true }
 )
 </script>

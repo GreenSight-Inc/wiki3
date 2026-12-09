@@ -67,3 +67,10 @@ what was published, after the fact, and never holds a save back.
 `versionAuthorAndOwnersOf`: the author of the version, carried as `data.versionAuthorId`, plus the
 page owners). Both are in the `reviews` section, both check `read:pages`, both coalesce per page, and
 the start of the comment travels as `excerpt`.
+
+- **The delta request.** An approver who holds `read:history` on the page and signed an earlier
+  version gets `signOffRequested` with a change summary from the baseline to the new version: the
+  newest version they signed that still exists and is older than the one requested. A
+  `changesRequested` verdict does not count, and a version the purge deleted gives way to the next
+  older signature. A first-time approver gets the plain request. Recomputed for every event, so an
+  approver who signs between two publishes is compared from what they signed.

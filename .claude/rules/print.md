@@ -21,7 +21,9 @@ What the header adds for paper only is not there.
   `qrcode`, which writes both attributes.
 - **Inline SVG, never an `<img>` with a data URI** (browsers leave it off the printed sheet), and a
   flex item of the header row, never a float (the print layout drops floats).
-- **The last-edited line follows the screen switches**: `features.lastEditedBy`, the page's
-  `showLastEditedBy`, and no editor open. The QR code is `features.printQrCode`, off by default, and
+- **The last-edited line ignores the screen switches**: it prints regardless of what
+  `features.lastEditedBy` and the page's `showLastEditedBy` say, which hide the sidebar block only.
+  It prints nothing while the editor is open, or for a page with no author, no author name or no
+  update date. The QR code is `features.printQrCode`, off by default, and
   `printQrCode` on the page fetch is null while it is off.
 - The version view header (`PageVersionHeader.vue`) prints neither.

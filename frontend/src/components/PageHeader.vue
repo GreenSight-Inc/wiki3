@@ -689,15 +689,14 @@ const signOffLabel = computed(() => {
 const isRedirect = computed(() => pageStore.editor === 'redirect')
 
 /*
-  The line that stands in for the sidebar's "last edited by" block on paper: both switches, the site's
-  and the page's, as in `Index.vue`, and nothing while the page is being edited -- what is printed from
-  the editor is not the version whose author this would name.
+  The line that stands in for the sidebar's "last edited by" block on paper. It prints regardless of
+  what the site's and the page's switches say, which govern the screen only (`Index.vue`): a printed
+  sheet names its last editor. Nothing while the page is being edited -- what is printed from the
+  editor is not the version whose author this would name.
 */
 const printLastEditedBy = computed(() => {
   if (
     editorStore.isActive ||
-    !siteStore.features.lastEditedBy ||
-    !pageStore.showLastEditedBy ||
     !pageStore.authorId ||
     !pageStore.authorName ||
     !pageStore.updatedAt

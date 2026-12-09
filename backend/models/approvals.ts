@@ -6,6 +6,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import {
   approvalRules as approvalRulesTable,
   groups as groupsTable,
+  pageEditSubmissionProps as submissionPropsTable,
   pageEditSubmissions as submissionsTable,
   pages as pagesTable,
   users as usersTable
@@ -44,11 +45,39 @@ export interface ApprovalPageRef extends ApprovalPageMatch {
    * rule around it.
    */
   allowContributions: boolean
+  /** Whether only a publisher saves the page directly (`models/pageManagers.ts`). */
+  isManaged: boolean
 }
 
 /** A page as the reviewer question is asked about it: where it is, in which locale, and its tags. */
 export interface ReviewPageRef extends ApprovalPageMatch {
+  id: string
   locale: string
+  /** A managed page is reviewed by its managers too, with or without a rule. */
+  isManaged: boolean
+}
+
+/**
+ * How a suggestion reaches a page: through an approval rule, or through the managed path, which needs
+ * no rule (`submitPathFor`).
+ */
+export type SubmitPath = 'rule' | 'managed'
+
+/**
+ * The property changes a suggestion on a managed page carries beside its text. A null field changes
+ * nothing. Stored in `pageEditSubmissionProps`.
+ */
+export interface SuggestedProps {
+  title: string | null
+  description: string | null
+  tags: string[] | null
+}
+
+/** The properties of a page as a review compares a suggestion with them. */
+export interface PageProps {
+  title: string
+  description: string
+  tags: string[]
 }
 
 /**
@@ -66,6 +95,10 @@ export interface ReviewPageRef extends ApprovalPageMatch {
 export interface ReviewerScope {
   groupIds: string[]
   reviewsPage: (page: ReviewPageRef) => boolean
+  /** The managed pages of the site this reviewer manages, asked once per request. */
+  managedPageIds: Set<string>
+  /** `manage:pages` on the page, which makes a reviewer of a managed page without a rule. */
+  managesPage: (page: ReviewPageRef) => boolean
 }
 
 /**
@@ -87,6 +120,8 @@ export interface PageEditSubmission {
   baseHash: string
   createdAt: Date
   updatedAt: Date
+  /** The property changes it carries, or null for a suggestion that changes none. */
+  proposed: SuggestedProps | null
 }
 
 /** A submission as a reviewer sees it in their queue. */
@@ -119,6 +154,10 @@ export interface ReviewableSubmissionDetail extends ReviewableSubmission {
   pageContent: string
   /** Unified diff against the page as it stood when the suggestion was made. */
   patch: string
+  /** The property changes it carries, or null for a suggestion that changes none. */
+  proposed: SuggestedProps | null
+  /** The title, description and tags of the page as it stands, the other side of `proposed`. */
+  current: PageProps
 }
 
 /** An approval rule as the API exposes it. */
@@ -181,6 +220,19 @@ const ruleSelection = {
  * a cluster reaches the others when they next reload.
  */
 let rulesCache: Record<string, ApprovalRule[]> = {}
+
+/** The property changes of a row joined to `pageEditSubmissionProps`, or null without one. */
+function proposedFrom(row: {
+  propsId: string | null
+  propTitle: string | null
+  propDescription: string | null
+  propTags: string[] | null
+}): SuggestedProps | null {
+  if (!row.propsId) {
+    return null
+  }
+  return { title: row.propTitle, description: row.propDescription, tags: row.propTags }
+}
 
 /**
  * Approvals model
@@ -428,7 +480,9 @@ class Approvals {
    * What decides whether the page view offers a review button, so it is about the page rather than
    * about what happens to be waiting on it: a reviewer of a page with an empty queue is still its
    * reviewer. A page no rule covers takes no suggestions, so nobody reviews it -- not even an
-   * administrator, who would only be offered a button that could never have anything behind it.
+   * administrator, who would only be offered a button that could never have anything behind it. A
+   * managed page is the exception: it takes suggestions without a rule, so its managers and whoever
+   * manages it review it.
    */
   async canReviewPage(siteId: string, page: ReviewPageRef, scope: ReviewerScope): Promise<boolean> {
     const rules = await this.getRules(siteId)
@@ -437,12 +491,18 @@ class Approvals {
 
   /**
    * Whether an enabled rule covers the page and this reviewer answers it: the rule names one of
-   * their groups, or they hold `review:pages` on the page itself.
+   * their groups, or they hold `review:pages` on the page itself. On a managed page, also one of its
+   * managers or a holder of `manage:pages` on it, with no rule needed.
    *
    * The one definition both the review button and the queue are drawn from. The permission is asked
    * last and only once, since a rule naming their group settles it without a page rule being resolved.
    */
   reviewsUnder(rules: ApprovalRule[], page: ReviewPageRef, scope: ReviewerScope): boolean {
+    // -> A managed page is reviewed by its managers and by whoever manages it, with or without a rule.
+    //    A rule covering it still makes its own reviewers below
+    if (page.isManaged && (scope.managedPageIds.has(page.id) || scope.managesPage(page))) {
+      return true
+    }
     const covering = rules.filter((rule) => rule.isEnabled && this.matchesPage(rule, page))
     if (covering.length < 1) {
       return false
@@ -478,22 +538,68 @@ class Approvals {
    * guests group among its reviewers, or a page rule granting them `review:pages`, would otherwise hand
    * the queue to the public. An empty scope reviews nothing, regardless of what the rules say.
    */
-  reviewerScope(req: any, siteId: string): ReviewerScope {
+  async reviewerScope(req: any, siteId: string): Promise<ReviewerScope> {
     if (!this.isReviewerSession(req)) {
-      return { groupIds: [], reviewsPage: () => false }
+      return {
+        groupIds: [],
+        reviewsPage: () => false,
+        managedPageIds: new Set(),
+        managesPage: () => false
+      }
     }
     const actor = WIKI.models.groups.actorForRequest(req)
+    const asked = (page: ReviewPageRef) => ({
+      siteId,
+      path: page.path,
+      locale: page.locale,
+      tags: page.tags
+    })
     return {
       groupIds: this.getActorGroupIds(req),
       // -> `checkAccess` answers `manage:system` itself, above every rule
-      reviewsPage: (page) =>
-        WIKI.models.groups.checkAccess(actor, 'review:pages', {
-          siteId,
-          path: page.path,
-          locale: page.locale,
-          tags: page.tags
-        })
+      reviewsPage: (page) => WIKI.models.groups.checkAccess(actor, 'review:pages', asked(page)),
+      // -> Read live from the manager rows and group memberships, once for the whole queue
+      managedPageIds: await WIKI.models.pageManagers.managedPageIdsOf(siteId, requestUserId(req)),
+      managesPage: (page) => WIKI.models.groups.checkAccess(actor, 'manage:pages', asked(page))
     }
+  }
+
+  /**
+   * How this requester may suggest an edit to this page, if at all.
+   *
+   * 1. The page's own `allowContributions` is off: no way, on a managed page as on any other.
+   * 2. An enabled approval rule lets their groups suggest: `rule`, as before managed pages existed.
+   * 3. The page is managed, the request acts as an account holding `write:pages` on it, and that
+   *    account is not a publisher there: `managed`, with no rule needed. A publisher saves directly.
+   *
+   * Everything asking whether a page takes a suggestion asks this: both suggestion routes and the
+   * page view.
+   */
+  async submitPathFor(
+    req: any,
+    siteId: string,
+    page: ApprovalPageRef & { locale: string }
+  ): Promise<SubmitPath | null> {
+    if (!page.allowContributions) {
+      return null
+    }
+    if (await this.findSubmitRule(siteId, page, this.getActorGroupIds(req))) {
+      return 'rule'
+    }
+    const userId = requestUserId(req)
+    if (!page.isManaged || !userId) {
+      return null
+    }
+    const actor = { id: userId, ...WIKI.models.groups.actorForRequest(req) }
+    const ref = { siteId, path: page.path, locale: page.locale, tags: page.tags }
+    if (!WIKI.models.groups.checkAccess(actor, 'write:pages', ref)) {
+      return null
+    }
+    const mayPublish = await WIKI.models.pageManagers.mayPublish(
+      { ...ref, id: page.id, isManaged: true },
+      actor
+    )
+    return mayPublish ? null : 'managed'
   }
 
   /**
@@ -528,23 +634,23 @@ class Approvals {
     pendingSubmissions: ReviewableSubmission[]
   }> {
     const actorId = requestUserId(req)
-    const groupIds = this.getActorGroupIds(req)
 
-    const submitRule = await this.findSubmitRule(siteId, page, groupIds)
+    const submitPath = await this.submitPathFor(req, siteId, page)
     /*
       Only a logged in author can have one waiting: a guest suggestion is attributed to nobody, so
       there is nothing to look up and nothing to carry on from. `getOwnSubmission` says the same, and
-      this keeps the query from being made at all.
+      this keeps the query from being made at all. On a managed page it is asked regardless of the
+      path, so an author still sees, and withdraws, a suggestion after the page closes to them.
     */
     const hasOpenSuggestion = Boolean(
-      submitRule && actorId && (await this.getOwnSubmission(page.id, actorId))
+      (submitPath || page.isManaged) && actorId && (await this.getOwnSubmission(page.id, actorId))
     )
 
-    const reviewerScope = this.reviewerScope(req, siteId)
+    const reviewerScope = await this.reviewerScope(req, siteId)
     const canReview = await this.canReviewPage(siteId, page, reviewerScope)
 
     return {
-      canSuggestEdits: Boolean(submitRule),
+      canSuggestEdits: Boolean(submitPath),
       hasOpenSuggestion,
       canReview,
       pendingSubmissions: canReview
@@ -577,12 +683,41 @@ class Approvals {
         content: submissionsTable.content,
         baseHash: submissionsTable.baseHash,
         createdAt: submissionsTable.createdAt,
-        updatedAt: submissionsTable.updatedAt
+        updatedAt: submissionsTable.updatedAt,
+        propsId: submissionPropsTable.submissionId,
+        propTitle: submissionPropsTable.title,
+        propDescription: submissionPropsTable.description,
+        propTags: submissionPropsTable.tags
       })
       .from(submissionsTable)
+      .leftJoin(submissionPropsTable, eq(submissionPropsTable.submissionId, submissionsTable.id))
       .where(and(eq(submissionsTable.pageId, pageId), eq(submissionsTable.authorId, authorId)))
       .limit(1)
-    return (rows[0] as PageEditSubmission) ?? null
+    const row = rows[0]
+    if (!row) {
+      return null
+    }
+    return {
+      id: row.id,
+      content: row.content,
+      baseHash: row.baseHash,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      proposed: proposedFrom(row)
+    }
+  }
+
+  /**
+   * Withdraw this author's open suggestion on a page. The cascade removes its property changes.
+   *
+   * @returns The id of the suggestion withdrawn, or null when the author had none open there
+   */
+  async withdrawSubmission(pageId: string, authorId: string): Promise<string | null> {
+    const rows = await WIKI.db
+      .delete(submissionsTable)
+      .where(and(eq(submissionsTable.pageId, pageId), eq(submissionsTable.authorId, authorId)))
+      .returning({ id: submissionsTable.id })
+    return rows[0]?.id ?? null
   }
 
   /**
@@ -602,7 +737,8 @@ class Approvals {
     content,
     authorId,
     guestName,
-    guestEmail
+    guestEmail,
+    props
   }: {
     siteId: string
     page: ApprovalPageRef
@@ -611,6 +747,8 @@ class Approvals {
     authorId: string | null
     guestName?: string
     guestEmail?: string
+    /** The property changes, on a managed page only. Every field null, or absent, stores none. */
+    props?: SuggestedProps
   }): Promise<PageEditSubmission> {
     const values = {
       siteId,
@@ -624,25 +762,40 @@ class Approvals {
       updatedAt: new Date()
     }
 
-    const rows = authorId
-      ? await WIKI.db
-          .insert(submissionsTable)
-          .values(values)
-          .onConflictDoUpdate({
-            target: [submissionsTable.pageId, submissionsTable.authorId],
-            // -> Matches the partial index, which only covers rows with an author
-            targetWhere: sql`"authorId" IS NOT NULL`,
-            set: {
-              content: values.content,
-              patch: values.patch,
-              baseHash: values.baseHash,
-              updatedAt: values.updatedAt
-            }
-          })
-          .returning()
-      : await WIKI.db.insert(submissionsTable).values(values).returning()
+    const hasProps = Boolean(
+      props && (props.title !== null || props.description !== null || props.tags !== null)
+    )
+    const stored = await WIKI.db.transaction(async (tx) => {
+      // -> An author's resubmission keeps the id, so the property row stays keyed to it
+      const rows = authorId
+        ? await tx
+            .insert(submissionsTable)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [submissionsTable.pageId, submissionsTable.authorId],
+              // -> Matches the partial index, which only covers rows with an author
+              targetWhere: sql`"authorId" IS NOT NULL`,
+              set: {
+                content: values.content,
+                patch: values.patch,
+                baseHash: values.baseHash,
+                updatedAt: values.updatedAt
+              }
+            })
+            .returning()
+        : await tx.insert(submissionsTable).values(values).returning()
+      const row = rows[0]
+      if (hasProps && props) {
+        await tx
+          .insert(submissionPropsTable)
+          .values({ submissionId: row.id, ...props })
+          .onConflictDoUpdate({ target: submissionPropsTable.submissionId, set: { ...props } })
+      } else {
+        await tx.delete(submissionPropsTable).where(eq(submissionPropsTable.submissionId, row.id))
+      }
+      return row
+    })
 
-    const stored = rows[0]
     WIKI.logger.debug(
       `Stored an edit suggestion for page ${page.id} from ${authorId ?? `guest <${guestEmail}>`}`
     )
@@ -651,7 +804,8 @@ class Approvals {
       content: stored.content,
       baseHash: stored.baseHash,
       createdAt: stored.createdAt,
-      updatedAt: stored.updatedAt
+      updatedAt: stored.updatedAt,
+      proposed: hasProps && props ? props : null
     }
   }
 
@@ -667,7 +821,8 @@ class Approvals {
    *
    * A suggestion is theirs to review when an enabled rule covers its page and either names a group
    * they are in — the same rules that let it be submitted, read from the other side — or they hold
-   * `review:pages` on that page (`reviewsUnder`), AND `visible` lets them know of its page. Someone
+   * `review:pages` on that page, or its page is managed and they manage it or hold `manage:pages` on
+   * it (`reviewsUnder`), AND `visible` lets them know of its page. Someone
    * holding `manage:system` sees the site's whole queue, as they do everywhere else.
    *
    * Ordered oldest first because a queue is worked through in the order things arrived.
@@ -677,10 +832,8 @@ class Approvals {
     scope: ReviewerScope,
     { pageId, visible }: { pageId?: string; visible: SubmissionPageFilter }
   ): Promise<ReviewableSubmission[]> {
+    // -> No early return on a site with no enabled rule: a managed page has reviewers without one
     const rules = (await this.getRules(siteId)).filter((rule) => rule.isEnabled)
-    if (rules.length < 1) {
-      return []
-    }
 
     const rows = await WIKI.db
       .select({
@@ -696,6 +849,7 @@ class Approvals {
         pageLocale: pagesTable.locale,
         pageTags: pagesTable.tags,
         pageContent: pagesTable.content,
+        pageIsManaged: pagesTable.isManaged,
         pageIsLive: sql<boolean>`${liveCondition(pagesTable)}`.mapWith(Boolean),
         authorId: usersTable.id,
         authorName: usersTable.name,
@@ -733,7 +887,13 @@ class Approvals {
           //    about a folder that denies it, nor its absence there about a folder that grants it
           this.reviewsUnder(
             rules,
-            { path: row.pagePath, locale: row.pageLocale, tags: row.pageTags ?? [] },
+            {
+              id: row.pageId,
+              path: row.pagePath,
+              locale: row.pageLocale,
+              tags: row.pageTags ?? [],
+              isManaged: row.pageIsManaged
+            },
             scope
           )
       )
@@ -764,10 +924,18 @@ class Approvals {
       .select({
         content: submissionsTable.content,
         patch: submissionsTable.patch,
-        pageContent: pagesTable.content
+        pageContent: pagesTable.content,
+        pageTitle: pagesTable.title,
+        pageDescription: pagesTable.description,
+        pageTags: pagesTable.tags,
+        propsId: submissionPropsTable.submissionId,
+        propTitle: submissionPropsTable.title,
+        propDescription: submissionPropsTable.description,
+        propTags: submissionPropsTable.tags
       })
       .from(submissionsTable)
       .innerJoin(pagesTable, eq(pagesTable.id, submissionsTable.pageId))
+      .leftJoin(submissionPropsTable, eq(submissionPropsTable.submissionId, submissionsTable.id))
       .where(eq(submissionsTable.id, submissionId))
       .limit(1)
     const detail = rows[0]
@@ -779,7 +947,13 @@ class Approvals {
       ...reviewable.find((s) => s.id === submissionId)!,
       content: detail.content,
       pageContent: detail.pageContent ?? '',
-      patch: detail.patch
+      patch: detail.patch,
+      proposed: proposedFrom(detail),
+      current: {
+        title: detail.pageTitle,
+        description: detail.pageDescription ?? '',
+        tags: detail.pageTags ?? []
+      }
     }
   }
 
@@ -789,15 +963,20 @@ class Approvals {
    * The content applied is whatever the reviewer settled on, which is not necessarily what was
    * submitted — the review screen lets them adjust it before accepting. It is written as an ordinary
    * page edit, so the render, the search index and the page hooks all happen the way they do for any
-   * other save, with the reviewer recorded as the author: they are the one putting it on the page, and
-   * a guest submitter has no account to attribute it to.
+   * other save. The version records the suggestion's author when it has an account, since they wrote
+   * it, and the reviewer for a guest suggestion, which has no account to attribute it to. The
+   * reviewer stays the actor: the render is sanitized against them, and the audit entry names them.
+   * The property changes a suggestion on a managed page carries go into the same version.
+   *
+   * The write runs inside `pageManagers.publishingSuggestion`, so a reviewer of a managed page who is
+   * not one of its managers (a matching approval rule made them a reviewer) still accepts.
    *
    * Being a reviewer of the page is the whole of the authority for this write, adjusted content
    * included: an approval rule naming the reviewer's group, or `review:pages`, is the grant, and
    * `write:pages` is not asked. `page` is the page as the ROUTE read it for this reviewer, so the
    * read, publish and password checks have already been made by the time it gets here.
    *
-   * @returns False when there is no such submission on that page
+   * @returns The version the write recorded, or null when there is no such submission on that page
    */
   async approveSubmission({
     siteId,
@@ -814,16 +993,26 @@ class Approvals {
     /** The rendered HTML. Rendered here instead when the caller has none, which needs an extension. */
     render?: string
     actor: PageActor
-  }): Promise<boolean> {
+  }): Promise<{ versionId: string | null } | null> {
     const rows = await WIKI.db
-      .select({ id: submissionsTable.id, pageId: submissionsTable.pageId })
+      .select({
+        id: submissionsTable.id,
+        pageId: submissionsTable.pageId,
+        authorId: submissionsTable.authorId,
+        propsId: submissionPropsTable.submissionId,
+        propTitle: submissionPropsTable.title,
+        propDescription: submissionPropsTable.description,
+        propTags: submissionPropsTable.tags
+      })
       .from(submissionsTable)
+      .leftJoin(submissionPropsTable, eq(submissionPropsTable.submissionId, submissionsTable.id))
       .where(and(eq(submissionsTable.id, submissionId), eq(submissionsTable.siteId, siteId)))
       .limit(1)
     const submission = rows[0]
     if (!submission || submission.pageId !== page.id) {
-      return false
+      return null
     }
+    const proposed = proposedFrom(submission)
 
     /*
       The render has to move with the content, or the page keeps serving HTML that no longer matches
@@ -838,11 +1027,21 @@ class Approvals {
     if (!render) {
       await WIKI.models.rendering.ensureCanRender(page.editor)
     }
-    await WIKI.models.pages.updatePage(
-      siteId,
-      page.id,
-      { content, ...(render && { render }) },
-      actor
+    const change = await WIKI.models.pageManagers.publishingSuggestion(() =>
+      WIKI.models.pages.updatePage(
+        siteId,
+        page.id,
+        {
+          content,
+          ...(render && { render }),
+          // -> Only the properties the suggestion changes: a null field leaves the page's own
+          ...(typeof proposed?.title === 'string' && { title: proposed.title }),
+          ...(typeof proposed?.description === 'string' && { description: proposed.description }),
+          ...(proposed?.tags && { tags: proposed.tags })
+        },
+        actor,
+        submission.authorId ? { authorId: submission.authorId } : {}
+      )
     )
     if (!render) {
       // -> Briefly stale rather than wrong: the browser is a queue away, and a suggestion approved
@@ -852,19 +1051,55 @@ class Approvals {
 
     await WIKI.db.delete(submissionsTable).where(eq(submissionsTable.id, submissionId))
     WIKI.logger.debug(`Approved edit suggestion ${submissionId} onto page ${page.id}`)
-    return true
+    // -> After the work, as every emit is: the author hears that their suggestion went in
+    await WIKI.models.notifications.emit('submission:approve', {
+      siteId,
+      actorId: actor.id,
+      data: {
+        variant: 'accepted',
+        submissionId,
+        submissionAuthorId: submission.authorId,
+        page: WIKI.models.notifications.pageSnapshot(change?.page ?? page)
+      }
+    })
+    return { versionId: change?.versionId ?? null }
   }
 
   /**
-   * Decline a suggestion, which discards it. The page is untouched.
+   * Decline a suggestion, which discards it, and tell its author, with the reviewer's comment when
+   * there is one. The page is untouched. The cascade removes its property changes.
    *
    * @returns False when there is no such submission
    */
-  async rejectSubmission(siteId: string, submissionId: string): Promise<boolean> {
+  async rejectSubmission(
+    siteId: string,
+    submissionId: string,
+    {
+      page,
+      authorId,
+      comment,
+      actorId
+    }: { page: Page; authorId: string | null; comment?: string; actorId: string | null }
+  ): Promise<boolean> {
     const result = await WIKI.db
       .delete(submissionsTable)
       .where(and(eq(submissionsTable.id, submissionId), eq(submissionsTable.siteId, siteId)))
-    return (result.rowCount ?? 0) > 0
+    if ((result.rowCount ?? 0) < 1) {
+      return false
+    }
+    const text = comment?.trim() ?? ''
+    await WIKI.models.notifications.emit('submission:reject', {
+      siteId,
+      actorId,
+      data: {
+        variant: 'declined',
+        submissionId,
+        submissionAuthorId: authorId,
+        page: WIKI.models.notifications.pageSnapshot(page),
+        ...(text && { excerpt: text })
+      }
+    })
+    return true
   }
 
   /** One joined row, as the review queue presents it. */

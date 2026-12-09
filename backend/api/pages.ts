@@ -180,6 +180,16 @@ export function mayOnPage(req: FastifyRequest, permission: string, page: RulePag
 }
 
 /**
+ * Refuse a write to a managed page by somebody who is not a publisher there, with 403 `pageManaged`,
+ * before the route has done anything. The model asks the same of every write, so this only moves the
+ * refusal ahead of a route's own side effects. The edit lock answers first, as it does in the model.
+ */
+async function assertPublisher(page: Page, actor: PageActor): Promise<void> {
+  WIKI.models.pages.assertEditable(page)
+  await WIKI.models.pageManagers.assertMayPublish(page, actor)
+}
+
+/**
  * Whether this requester may see and recover a deleted page, asked of where it was when it went.
  *
  * `delete:pages` is what opens the recycle bin, and nothing else does: whoever may delete a page at
@@ -1243,6 +1253,16 @@ async function routes(app: FastifyInstance) {
       */
       const unreadNotifications = WIKI.models.notifications.unreadCategoriesOnPage(page.id, actorId)
       const mayWrite = mayOnPage(req, 'write:pages', page)
+      const mayManage = mayOnPage(req, 'manage:pages', page)
+      /*
+        Whether the reader is one of the page's managers, for the Managed section of the properties
+        panel. Asked only of an editor the page rules have not already answered for, on any page, so a
+        listed manager of a page whose switch is off still sees the section. One indexed lookup.
+      */
+      const isManager =
+        actorId && mayWrite && !mayManage
+          ? await WIKI.models.pageManagers.isManager(page.id, actorId)
+          : false
       const [
         approvalState,
         isWatching,
@@ -1255,14 +1275,17 @@ async function routes(app: FastifyInstance) {
         lifecycleRules,
         canMarkReviewed,
         signOff,
-        watchers
+        watchers,
+        managers,
+        canPublish
       ] = await Promise.all([
         WIKI.models.approvals.pageViewerState(req, req.params.siteId, {
           id: page.id,
           path: page.path,
           locale: page.locale,
           tags: page.tags ?? [],
-          allowContributions: page.allowContributions
+          allowContributions: page.allowContributions,
+          isManaged: page.isManaged
         }),
         // -> One indexed lookup on (pageId, userId), and none at all for a reader with no account
         WIKI.models.pageWatching.isWatching(page.id, actorId),
@@ -1329,7 +1352,14 @@ async function routes(app: FastifyInstance) {
         */
         mayWrite || mayOnPage(req, 'manage:pages', page)
           ? WIKI.models.pageWatching.assignedOf(page.id)
-          : null
+          : null,
+        /*
+          Who manages it, for the properties panel and the header label: readable by whoever may edit
+          or manage the page. A manager without `write:pages` gets null, having no say over it.
+        */
+        mayWrite || mayManage ? WIKI.models.pageManagers.managersOf(page.id) : null,
+        // -> Whether a save goes straight to the page. A page that is not managed costs no query
+        mayWrite && actor ? WIKI.models.pageManagers.mayPublish(page, actor) : false
       ])
       const blog = listing?.kind === 'blog' ? listing.blog : null
       const { ratings, ...pageFields } = page
@@ -1377,10 +1407,15 @@ async function routes(app: FastifyInstance) {
         ownership,
         signOff,
         watchers,
+        managers,
         lifecycleRules,
         ...notifyDelayFieldsFor(req, page),
         viewer: {
           canMarkReviewed,
+          isManager,
+          canPublish,
+          // -> The rule of `pageManagers.mayChangeManagers`, from what is already in hand
+          canChangeManagers: Boolean(actorId) && (mayManage || (mayWrite && isManager)),
           permissions: pagePermissionsFor(req, page),
           /*
             Whether a copy of this page could be saved anywhere on the site, which is what the page
@@ -1653,6 +1688,8 @@ async function routes(app: FastifyInstance) {
       if (!mayOnPage(req, 'write:pages', target)) {
         return reply.forbidden('You are not allowed to edit this page.')
       }
+      // -> A version restore is this same save, so it meets the managed check too
+      await assertPublisher(target, actor)
       /*
         Whether this save actually retags the page, and may — compared against the row rather than
         read off the body being present, because the editor sends every field on every save.
@@ -1764,6 +1801,7 @@ async function routes(app: FastifyInstance) {
       if (!mayOnPage(req, 'write:pages', target)) {
         return reply.forbidden('You are not allowed to edit this page.')
       }
+      await assertPublisher(target, actor)
       /*
         The site has to have the editor turned on. A page converted to an editor nobody can open is a
         page nobody can edit, and the Editors screen is where that is decided.
@@ -2121,6 +2159,8 @@ async function routes(app: FastifyInstance) {
       if (!mayOnPage(req, 'delete:pages', target)) {
         return reply.forbidden('You are not allowed to delete this page.')
       }
+      // -> On top of `delete:pages`: only a publisher removes a managed page
+      await assertPublisher(target, actor)
       const deleted = await WIKI.models.pages.deletePage(
         req.params.siteId,
         req.params.pageId,

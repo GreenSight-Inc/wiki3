@@ -1,7 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm'
 import {
   approvalRules as approvalRulesTable,
-  userGroups as userGroupsTable,
   userNotificationPrefs as prefsTable,
   users as usersTable
 } from '../db/schema.ts'
@@ -116,9 +115,10 @@ export function optedInTo(category: string, after: string | null): AsyncIterable
 }
 
 /**
- * The members of the reviewer groups of every enabled rule covering the page.
+ * The members of the reviewer groups of every enabled rule covering the page, and the managers of
+ * the page while it is managed.
  *
- * Only the groups a rule names. Holding `review:pages` at the page, or `manage:system`, makes
+ * Only the groups a rule names, and the managers. Holding `review:pages` at the page, or `manage:system`, makes
  * someone able to answer the queue but not a recipient: on a large wiki every administrator would
  * otherwise hear about every suggestion, and an administrator who wants to is put in a reviewer group
  * like anybody else.
@@ -156,23 +156,51 @@ export async function* reviewersOf(
       }
     }
   }
-  if (groupIds.size < 1) {
-    return
-  }
+  /*
+    One keyset over a union: the members of the rule groups, and the managers of the page while it is
+    managed (`models/pageManagers.ts`) -- the users it names and every member of the groups it names.
+    A managed page has reviewers without a rule, so an empty rule set is no reason to stop here.
+  */
+  const ruleMembers =
+    groupIds.size > 0
+      ? sql`SELECT ug."userId" AS id FROM "userGroups" ug
+          WHERE ug."groupId" IN (${sql.join(
+            [...groupIds].map((id) => sql`${id}::uuid`),
+            sql`, `
+          )})
+          UNION`
+      : sql``
   yield* keyset(after, async (cursor, limit) => {
-    const rows = await WIKI.db
-      .selectDistinct({ userId: userGroupsTable.userId })
-      .from(userGroupsTable)
-      .where(
-        and(
-          inArray(userGroupsTable.groupId, [...groupIds]),
-          ...(cursor ? [gt(userGroupsTable.userId, cursor)] : [])
-        )
-      )
-      .orderBy(asc(userGroupsTable.userId))
-      .limit(limit)
-    return rows.map((row) => row.userId)
+    const result = await WIKI.db.execute(sql`
+      SELECT id FROM (
+        ${ruleMembers}
+        SELECT m."userId" AS id FROM "pageManagers" m
+        JOIN "pages" p ON p.id = m."pageId"
+        WHERE m."pageId" = ${page.id} AND p."isManaged" AND m."userId" IS NOT NULL
+        UNION
+        SELECT ug."userId" AS id FROM "pageManagers" m
+        JOIN "pages" p ON p.id = m."pageId"
+        JOIN "userGroups" ug ON ug."groupId" = m."groupId"
+        WHERE m."pageId" = ${page.id} AND p."isManaged"
+      ) audience
+      ${cursor ? sql`WHERE id > ${cursor}::uuid` : sql``}
+      ORDER BY id
+      LIMIT ${limit}
+    `)
+    return (result.rows as { id: string }[]).map((row) => row.id)
   })
+}
+
+/**
+ * The account that suggested the edit a review decided: the one person an accepted or declined
+ * suggestion is news to. A guest suggestion has no account, so it tells nobody.
+ */
+export function submissionAuthorOf(
+  event: NotificationEvent,
+  after: string | null
+): AsyncIterable<string[]> {
+  const authorId = event.data.submissionAuthorId
+  return fromList(authorId ? [authorId] : [], after)
 }
 
 /**

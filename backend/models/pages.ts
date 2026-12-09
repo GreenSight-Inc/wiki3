@@ -355,6 +355,11 @@ export interface Page {
    * `manage:pages` sets or clears it (`setEditLock`), and every write here refuses a locked page.
    */
   isEditLocked: boolean
+  /**
+   * Whether the page is managed: only a publisher saves it directly. See `models/pageManagers.ts`.
+   * Not page content, like the edit lock.
+   */
+  isManaged: boolean
   /** Whether the page is a template — see `pages.isTemplate` in the schema. */
   isTemplate: boolean
   /** The page's own email delay for its watchers — see `pages.notifyDelay` in the schema. */
@@ -1226,6 +1231,7 @@ class Pages {
       ...(withPassword ? { password: row.password } : {}),
       isLocked: locked,
       isEditLocked: row.isEditLocked,
+      isManaged: row.isManaged,
       isTemplate: row.isTemplate,
       notifyDelay: row.notifyDelay,
       relations: locked ? [] : (row.relations ?? []),
@@ -2691,13 +2697,15 @@ class Pages {
    *   and Fix Content rewrites the syntax of somebody else's page and renders it again, and a render
    *   sanitized against an administrator's permissions would bring back every embed the sanitizer once
    *   took out of it. See `rendering.inheritedPermissions`.
+   * @param options.authorId The account the version records as its author, in place of the actor.
+   *   Only an accepted suggestion passes it, whose author wrote what the reviewer published.
    */
   async updatePage(
     siteId: string,
     id: string,
     patch: Partial<PageInput>,
     actor: PageActor,
-    options: { renderPermissions?: RenderPermissions } = {}
+    options: { renderPermissions?: RenderPermissions; authorId?: string } = {}
   ): Promise<PageChange | null> {
     const results = await WIKI.db
       .select()
@@ -2709,6 +2717,17 @@ class Pages {
       return null
     }
     this.assertEditable(existing)
+    await WIKI.models.pageManagers.assertMayPublish(
+      { ...existing, tags: existing.tags ?? [] },
+      actor
+    )
+    /*
+      Who the version is recorded against: the actor, unless the save is an accepted suggestion, whose
+      author wrote it (`approvals.approveSubmission`). The actor still decides what the render may
+      carry, the template flag and the locale relations, so the render is sanitized against whoever
+      accepted it.
+    */
+    const authorId = options.authorId ?? actor.id
 
     // -> Ahead of the locale relations, which write: a save refused for its tags must change nothing
     assertValidTags(patch.tags, existing.tags ?? [])
@@ -2829,7 +2848,7 @@ class Pages {
     }
 
     // -> The author is whoever last changed it; the creator does not move
-    values.authorId = actor.id
+    values.authorId = authorId
 
     // -> Worked out before the write, against the row as it stands: the editor sends every field on
     //    every save, so the patch alone would report a change to all of them
@@ -2867,7 +2886,7 @@ class Pages {
       siteId,
       pageId: id,
       action: 'updated',
-      authorId: actor.id,
+      authorId,
       via: currentVia(),
       changedFields,
       reason: patch.reasonForChange
@@ -2902,7 +2921,7 @@ class Pages {
     //    changed the title still rewrites the copy, since the title is in its front matter
     const stored = this.toStoragePage(
       siteId,
-      actor.id,
+      authorId,
       updated,
       values.content ?? existing.content ?? '',
       patch.reasonForChange
@@ -2915,7 +2934,7 @@ class Pages {
       path: updated.path,
       locale: updated.locale,
       siteId,
-      authorId: actor.id,
+      authorId,
       metadata: { title: updated.title, description: updated.description }
     })
     // -> Only a save that changed something: re-publishing a page as it stood is not news
@@ -2923,7 +2942,7 @@ class Pages {
     if (variants.length > 0) {
       await WIKI.models.notifications.emit('page:edit', {
         siteId,
-        actorId: actor.id,
+        actorId: authorId,
         data: {
           variant: variants[0]!,
           variants,
@@ -2933,7 +2952,7 @@ class Pages {
       })
     }
     // -> Every new version clears the sign-off, so the approvers are asked to sign this one
-    await WIKI.models.pageSignOff.versionRecorded(siteId, updated, versionId, actor)
+    await WIKI.models.pageSignOff.versionRecorded(siteId, updated, versionId, { id: authorId })
     invalidateAppShellCache()
     // -> A board's front page is what page access is resolved against: see `models/feedback.ts`
     await WIKI.models.feedback.pageChanged(updated.editor)
@@ -3003,8 +3022,13 @@ class Pages {
     const results = await WIKI.db
       .select({
         id: pagesTable.id,
+        siteId: pagesTable.siteId,
+        locale: pagesTable.locale,
+        path: pagesTable.path,
+        tags: pagesTable.tags,
         editor: pagesTable.editor,
-        isEditLocked: pagesTable.isEditLocked
+        isEditLocked: pagesTable.isEditLocked,
+        isManaged: pagesTable.isManaged
       })
       .from(pagesTable)
       .where(and(eq(pagesTable.id, id), eq(pagesTable.siteId, siteId)))
@@ -3015,6 +3039,10 @@ class Pages {
     }
     // -> Before the editor column is written, which `updatePage` refusing afterwards would not undo
     this.assertEditable(existing)
+    await WIKI.models.pageManagers.assertMayPublish(
+      { ...existing, tags: existing.tags ?? [] },
+      actor
+    )
     if (existing.editor === editor) {
       throw new CustomError('pageAlreadyUsesEditor', 'This page already uses that editor.')
     }
@@ -3060,6 +3088,7 @@ class Pages {
       return null
     }
     this.assertEditable(page)
+    await WIKI.models.pageManagers.assertMayPublish(page, actor)
     const existingContent = page.content
     const newPath = pagePathToWrite(path, page.path)
     /*
@@ -3334,7 +3363,8 @@ class Pages {
           content: pagesTable.content,
           render: pagesTable.render,
           relations: pagesTable.relations,
-          isEditLocked: pagesTable.isEditLocked
+          isEditLocked: pagesTable.isEditLocked,
+          isManaged: pagesTable.isManaged
         })
         .from(pagesTable)
         .where(eq(pagesTable.id, pageId))
@@ -3366,6 +3396,11 @@ class Pages {
       // -> Asked here rather than left to `updatePage` to refuse, so it is reported for what it is
       if (page.isEditLocked) {
         skip('locked')
+        continue
+      }
+      // -> Likewise a managed page the mover cannot publish to, which `updatePage` would refuse
+      if (!(await WIKI.models.pageManagers.mayPublish({ ...page, tags: page.tags ?? [] }, actor))) {
+        skip('forbidden')
         continue
       }
 
@@ -3496,6 +3531,7 @@ class Pages {
       return null
     }
     this.assertEditable(page)
+    await WIKI.models.pageManagers.assertMayPublish(page, actor)
     // -> Before the row goes, and this version is what recovering the page would be built from
     const versionId = await WIKI.models.pageHistory.record({
       siteId,

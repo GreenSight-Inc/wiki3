@@ -1,18 +1,21 @@
 import { audit } from '../helpers/audit.ts'
 import { CustomError } from '../helpers/common.ts'
 import { requestUser } from '../helpers/requester.ts'
+import { assertValidTags } from '../helpers/tags.ts'
 import {
   actorFrom,
   mayBypassPassword,
   mayKnowOfPage,
   mayOnPage,
+  retagRefusal,
   unlockedFor,
   unpublishedFor
 } from './pages.ts'
 import type {
   ApprovalPageRef,
   ApprovalRulePatch,
-  ReviewableSubmissionDetail
+  ReviewableSubmissionDetail,
+  SuggestedProps
 } from '../models/approvals.ts'
 import type { HookEvent } from '../models/hooks.ts'
 import type { Page } from '../models/pages.ts'
@@ -93,6 +96,25 @@ async function loadSuggestablePage(req: FastifyRequest, siteId: string, pageId: 
   return page
 }
 
+/** A page as the suggestion questions are asked about it. */
+function approvalRefOf(page: Page): ApprovalPageRef & { locale: string } {
+  return {
+    id: page.id,
+    path: page.path,
+    locale: page.locale,
+    tags: page.tags ?? [],
+    allowContributions: page.allowContributions,
+    isManaged: page.isManaged
+  }
+}
+
+/** Whether two tag sets hold the same tags, in any order. */
+function sameTagSet(a: string[], b: string[]): boolean {
+  const left = new Set(a)
+  const right = new Set(b)
+  return left.size === right.size && [...left].every((tag) => right.has(tag))
+}
+
 /**
  * A suggestion this caller reviews, together with its page as they may read it.
  *
@@ -115,7 +137,7 @@ async function loadReviewTarget(
   const submission = await WIKI.models.approvals.getSubmissionForReview(
     req.params.siteId,
     req.params.submissionId,
-    WIKI.models.approvals.reviewerScope(req, req.params.siteId),
+    await WIKI.models.approvals.reviewerScope(req, req.params.siteId),
     (page) => mayKnowOfPage(req, page)
   )
   if (!submission) {
@@ -225,6 +247,54 @@ async function rejectUnknownGroups(
     return true
   }
   return false
+}
+
+/**
+ * The property changes a suggestion carries, kept only where they differ from the page.
+ *
+ * Only a suggestion on a managed page carries any: a title, a description or tags sent for any other
+ * page is refused with 400. A changed tag set is held to what a direct save would be held to, for the
+ * author: valid tags, and `write:tags` on both sides of the change (`retagRefusal`).
+ *
+ * @returns The changes, or null when none was sent
+ */
+function suggestedPropsFor(
+  req: FastifyRequest,
+  page: Page,
+  body: { title?: string; description?: string; tags?: string[] }
+): SuggestedProps | null {
+  if (body.title === undefined && body.description === undefined && body.tags === undefined) {
+    return null
+  }
+  if (!page.isManaged) {
+    throw new CustomError(
+      'suggestionPropsNotManaged',
+      'Only a suggestion on a managed page carries a title, a description, or tags.'
+    )
+  }
+  let title: string | null = null
+  if (body.title !== undefined) {
+    const trimmed = body.title.trim()
+    if (trimmed.length < 1) {
+      throw new CustomError('pageTitleMissing', 'A page needs a title.')
+    }
+    title = trimmed !== page.title ? trimmed : null
+  }
+  let description: string | null = null
+  if (body.description !== undefined) {
+    const trimmed = body.description.trim()
+    description = trimmed !== (page.description ?? '') ? trimmed : null
+  }
+  let tags: string[] | null = null
+  if (body.tags !== undefined && !sameTagSet(body.tags, page.tags ?? [])) {
+    assertValidTags(body.tags, page.tags ?? [])
+    const refused = retagRefusal(req, page, body.tags)
+    if (refused) {
+      throw new CustomError('suggestionTagsForbidden', refused, 403)
+    }
+    tags = body.tags
+  }
+  return { title, description, tags }
 }
 
 /**
@@ -502,7 +572,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'List the edit suggestions waiting for the caller to review',
         description:
-          'Scoped by the approval rules: a suggestion appears here when an enabled rule covers its page and either names a group the caller is in or the caller holds `review:pages` on that page, and the caller may read that page — `read:pages` on it, and live unless they may see it while it is not. Being a reviewer never opens a page the caller could not otherwise read. Oldest first, which is the order a queue is worked through. `manage:system` sees the whole site’s queue.',
+          'Scoped by the approval rules: a suggestion appears here when an enabled rule covers its page and either names a group the caller is in or the caller holds `review:pages` on that page, or when its page is managed and the caller is one of its managers or holds `manage:pages` on it, with no rule needed. The caller also has to be able to read that page — `read:pages` on it, and live unless they may see it while it is not. Being a reviewer never opens a page the caller could not otherwise read. Oldest first, which is the order a queue is worked through. `manage:system` sees the whole site’s queue.',
         tags: ['Approvals'],
         params: {
           type: 'object',
@@ -528,7 +598,7 @@ async function routes(app: FastifyInstance) {
       }
       return WIKI.models.approvals.getReviewableSubmissions(
         req.params.siteId,
-        WIKI.models.approvals.reviewerScope(req, req.params.siteId),
+        await WIKI.models.approvals.reviewerScope(req, req.params.siteId),
         { visible: (page) => mayKnowOfPage(req, page) }
       )
     }
@@ -586,7 +656,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'Approve an edit suggestion and write it to the page',
         description:
-          'Applies `content` when given — the reviewer may have adjusted the suggestion before accepting it — and what was submitted otherwise. Send `render` alongside it, as the editor does on any other save: the markdown pipeline lives in the client. Without it the server queues the page for rendering, which needs the Puppeteer extension and answers 503 without it; the page then serves its previous HTML until the queue reaches it. The page is re-indexed as it would be for any other edit, with the reviewer recorded as the author, and the suggestion is closed out.',
+          'Applies `content` when given — the reviewer may have adjusted the suggestion before accepting it — and what was submitted otherwise. Send `render` alongside it, as the editor does on any other save: the markdown pipeline lives in the client. Without it the server queues the page for rendering, which needs the Puppeteer extension and answers 503 without it; the page then serves its previous HTML until the queue reaches it. The property changes a suggestion on a managed page carries (title, description, tags) go into the same version, and a tag change needs `write:tags` of the reviewer on the page as it stands and as the tags leave it, or answers 403 and leaves the suggestion open. The page is re-indexed as it would be for any other edit. The version records the author of the suggestion when it came from an account, and the reviewer for a guest suggestion. The suggestion is closed out, and its author is notified.',
         tags: ['Approvals'],
         params: {
           type: 'object',
@@ -633,6 +703,12 @@ async function routes(app: FastifyInstance) {
       }
       const { submission, page } = target
 
+      // -> Asked of the reviewer before anything is written: a refusal leaves the suggestion open
+      const retagRefused = retagRefusal(req, page, submission.proposed?.tags ?? undefined)
+      if (retagRefused) {
+        return reply.forbidden(retagRefused)
+      }
+
       const content = req.body.content ?? submission.content
       const applied = await WIKI.models.approvals.approveSubmission({
         siteId: req.params.siteId,
@@ -647,7 +723,8 @@ async function routes(app: FastifyInstance) {
       }
 
       // -> Approving writes the suggestion onto the page through `updatePage`, so the edit itself is
-      //    in that page's history under the reviewer's name — this entry records the decision
+      //    in that page's history under its author's name — this entry records the decision, and
+      //    the version it produced
       await audit(req, 'page', 'approvePageEdit', {
         submissionId: req.params.submissionId,
         pageId: submission.page.id,
@@ -655,10 +732,11 @@ async function routes(app: FastifyInstance) {
         locale: submission.page.locale,
         path: submission.page.path,
         submittedBy: submission.author.name,
-        submittedByGuest: submission.author.isGuest
+        submittedByGuest: submission.author.isGuest,
+        versionId: applied.versionId
       })
       // -> `content` is what went onto the page, which the reviewer may have adjusted; `isModified`
-      //    says whether they did. The write itself also sends `page:edit`, under the reviewer's name
+      //    says whether they did. The write itself also sends `page:edit`, under the author's name
       await emitSubmissionHook('submission:approve', {
         siteId: req.params.siteId,
         submissionId: req.params.submissionId,
@@ -681,7 +759,7 @@ async function routes(app: FastifyInstance) {
   /**
    * REJECT A SUGGESTION
    */
-  app.post<{ Params: { siteId: string; submissionId: string } }>(
+  app.post<{ Params: { siteId: string; submissionId: string }; Body: { comment?: string } }>(
     '/sites/:siteId/approvals/submissions/:submissionId/reject',
     {
       config: {
@@ -689,7 +767,8 @@ async function routes(app: FastifyInstance) {
       },
       schema: {
         summary: 'Decline an edit suggestion',
-        description: 'Discards the suggestion. The page is left exactly as it is.',
+        description:
+          'Discards the suggestion, with its property changes. The page is left exactly as it is. The author of a suggestion from an account is notified, with `comment` when one is given. The comment goes to the author and to the `submission:reject` webhook, and never into the audit log.',
         tags: ['Approvals'],
         params: {
           type: 'object',
@@ -698,6 +777,16 @@ async function routes(app: FastifyInstance) {
             submissionId: { type: 'string', format: 'uuid' }
           },
           required: ['siteId', 'submissionId']
+        },
+        body: {
+          type: ['object', 'null'],
+          properties: {
+            comment: {
+              type: 'string',
+              maxLength: 1000,
+              description: 'Why the suggestion was declined, for its author. Optional.'
+            }
+          }
         },
         response: {
           200: {
@@ -716,8 +805,14 @@ async function routes(app: FastifyInstance) {
       if ('refused' in target) {
         return refuseReview(reply, target.refused)
       }
-      const { submission } = target
-      await WIKI.models.approvals.rejectSubmission(req.params.siteId, req.params.submissionId)
+      const { submission, page } = target
+      const comment = req.body?.comment?.trim() ?? ''
+      await WIKI.models.approvals.rejectSubmission(req.params.siteId, req.params.submissionId, {
+        page,
+        authorId: submission.author.id,
+        comment,
+        actorId: requestUser(req)?.id ?? null
+      })
 
       await audit(req, 'page', 'rejectPageEdit', {
         submissionId: req.params.submissionId,
@@ -736,7 +831,8 @@ async function routes(app: FastifyInstance) {
         author: submission.author,
         content: submission.content,
         extra: {
-          reviewerId: requestUser(req)?.id ?? null
+          reviewerId: requestUser(req)?.id ?? null,
+          comment
         }
       })
 
@@ -804,10 +900,10 @@ async function routes(app: FastifyInstance) {
         return reply.notFound('This page does not exist.')
       }
 
-      const scope = WIKI.models.approvals.reviewerScope(req, req.params.siteId)
+      const scope = await WIKI.models.approvals.reviewerScope(req, req.params.siteId)
       const canReview = await WIKI.models.approvals.canReviewPage(
         req.params.siteId,
-        { path: page.path, locale: page.locale, tags: page.tags ?? [] },
+        approvalRefOf(page),
         scope
       )
       if (!canReview) {
@@ -847,7 +943,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'Whether the caller may suggest edits to a page, and what they already suggested',
         description:
-          "Answers `canSubmit: false` for a page no enabled rule opens to this reader, or one whose password this session has not satisfied, which is what hides the button. With `withContent`, also returns the source the editor should open with: the caller's own pending suggestion when they have one, so that they carry on where they left off, otherwise the page as it stands. The source is only ever included when `canSubmit` holds.",
+          "Answers `canSubmit: false` for a page no enabled rule opens to this reader, or one whose password this session has not satisfied, which is what hides the button. On a managed page, a signed-in reader holding `write:pages` who is not a publisher there may submit with no rule. A page with contributions turned off takes no suggestion from anybody. With `withContent`, also returns the source the editor should open with: the caller's own pending suggestion when they have one, so that they carry on where they left off, otherwise the page as it stands, and `proposed`, the property changes of that pending suggestion. The source is only ever included when `canSubmit` holds.",
         tags: ['Approvals'],
         params: {
           type: 'object',
@@ -884,6 +980,11 @@ async function routes(app: FastifyInstance) {
               content: {
                 type: 'string',
                 description: 'Only present with `withContent`, and only when `canSubmit` holds.'
+              },
+              proposed: {
+                anyOf: [{ type: 'null' }, { $ref: 'SuggestedProps#' }],
+                description:
+                  'The property changes of the caller’s pending suggestion, or null. Only present with `withContent`, and only when `canSubmit` holds.'
               }
             }
           }
@@ -898,16 +999,13 @@ async function routes(app: FastifyInstance) {
       }
 
       const actor = actorFrom(req)
-      const groupIds = WIKI.models.approvals.getActorGroupIds(req)
-      const pageRef: ApprovalPageRef = {
-        id: page.id,
-        path: page.path,
-        tags: page.tags ?? [],
-        allowContributions: page.allowContributions
-      }
-      const rule = await WIKI.models.approvals.findSubmitRule(req.params.siteId, pageRef, groupIds)
+      const path = await WIKI.models.approvals.submitPathFor(
+        req,
+        req.params.siteId,
+        approvalRefOf(page)
+      )
       // -> Locked: the editor would open on an empty source, which `PUT` below refuses anyway
-      if (!rule || page.isLocked) {
+      if (!path || page.isLocked) {
         return { canSubmit: false, isGuest: !actor, submission: null }
       }
 
@@ -917,7 +1015,10 @@ async function routes(app: FastifyInstance) {
         isGuest: !actor,
         submission: submission ? { id: submission.id, updatedAt: submission.updatedAt } : null,
         ...(req.query.withContent
-          ? { content: submission ? submission.content : (page.content ?? '') }
+          ? {
+              content: submission ? submission.content : (page.content ?? ''),
+              proposed: submission?.proposed ?? null
+            }
           : {})
       }
     }
@@ -928,7 +1029,14 @@ async function routes(app: FastifyInstance) {
    */
   app.put<{
     Params: { siteId: string; pageId: string }
-    Body: { content: string; guestName?: string; guestEmail?: string }
+    Body: {
+      content: string
+      guestName?: string
+      guestEmail?: string
+      title?: string
+      description?: string
+      tags?: string[]
+    }
   }>(
     '/sites/:siteId/pages/:pageId/suggestions/self',
     {
@@ -938,7 +1046,7 @@ async function routes(app: FastifyInstance) {
       schema: {
         summary: 'Submit an edit suggestion for a page',
         description:
-          'Stores the suggested source together with a patch against the page as it stands, so that suggestions to different parts of a page can each be accepted later. A logged in author has one open suggestion per page and submitting again replaces it. An anonymous submitter has no account to attribute it to and has to give a name and an email address instead.',
+          'Stores the suggested source together with a patch against the page as it stands, so that suggestions to different parts of a page can each be accepted later. A logged in author has one open suggestion per page and submitting again replaces it. An anonymous submitter has no account to attribute it to and has to give a name and an email address instead.\n\nOn a managed page, a signed-in author holding `write:pages` who is not a publisher there may submit with no approval rule, and the suggestion may also carry a new `title`, `description` and `tags`. Only the ones that differ from the page are kept. A tag change needs `write:tags` on the page as it stands and as the tags leave it, and `write:pages` as they leave it. Those three fields on a page that is not managed answer 400 `suggestionPropsNotManaged`. A managed page with contributions turned off answers 403 `pageManagedClosed`.',
         tags: ['Approvals'],
         params: {
           type: 'object',
@@ -954,7 +1062,10 @@ async function routes(app: FastifyInstance) {
           properties: {
             content: { type: 'string' },
             guestName: { type: 'string', maxLength: 255 },
-            guestEmail: { type: 'string', maxLength: 255 }
+            guestEmail: { type: 'string', maxLength: 255 },
+            title: { type: 'string', minLength: 1, maxLength: 255 },
+            description: { type: 'string', maxLength: 255 },
+            tags: { type: 'array', items: { type: 'string', maxLength: 255 } }
           }
         },
         response: {
@@ -982,15 +1093,17 @@ async function routes(app: FastifyInstance) {
       }
 
       const actor = actorFrom(req)
-      const groupIds = WIKI.models.approvals.getActorGroupIds(req)
-      const pageRef: ApprovalPageRef = {
-        id: page.id,
-        path: page.path,
-        tags: page.tags ?? [],
-        allowContributions: page.allowContributions
-      }
-      const rule = await WIKI.models.approvals.findSubmitRule(req.params.siteId, pageRef, groupIds)
-      if (!rule) {
+      const pageRef = approvalRefOf(page)
+      const path = await WIKI.models.approvals.submitPathFor(req, req.params.siteId, pageRef)
+      if (!path) {
+        // -> Said plainly on a managed page closed to suggestions, where nobody but a publisher writes
+        if (page.isManaged && !page.allowContributions) {
+          throw new CustomError(
+            'pageManagedClosed',
+            'This page is managed and takes no suggestions. Only its managers change it.',
+            403
+          )
+        }
         return reply.forbidden('This page does not accept edit suggestions from you.')
       }
       /*
@@ -1003,6 +1116,8 @@ async function routes(app: FastifyInstance) {
       }
       // -> Refused at the door: approving it later would be refused anyway, by `updatePage`
       WIKI.models.pages.assertEditable(page)
+
+      const props = suggestedPropsFor(req, page, req.body)
 
       const guestName = (req.body.guestName ?? '').trim()
       const guestEmail = (req.body.guestEmail ?? '').trim()
@@ -1026,7 +1141,8 @@ async function routes(app: FastifyInstance) {
         content: req.body.content,
         authorId: actor?.id ?? null,
         guestName,
-        guestEmail
+        guestEmail,
+        ...(props && { props })
       })
 
       /*
@@ -1067,6 +1183,65 @@ async function routes(app: FastifyInstance) {
         ok: true,
         submission: { id: submission.id, updatedAt: submission.updatedAt }
       }
+    }
+  )
+
+  /**
+   * WITHDRAW OWN EDIT SUGGESTION FOR A PAGE
+   */
+  app.delete<{ Params: { siteId: string; pageId: string } }>(
+    '/sites/:siteId/pages/:pageId/suggestions/self',
+    {
+      config: {
+        scope: 'approvals'
+      },
+      /*
+        No route-level `permissions`: the only thing withdrawn is the caller's own suggestion, so being
+        its author is the whole of the authority. Asked regardless of whether the page still takes
+        suggestions, so an author withdraws after it closes to them.
+      */
+      schema: {
+        summary: 'Withdraw the caller’s own edit suggestion for a page',
+        description:
+          'Deletes the open suggestion the caller has on the page, with its property changes, so that its reviewers no longer see it. Needs a signed-in account: a guest suggestion belongs to nobody and cannot be withdrawn. Works whether or not the page still takes suggestions, and on a page locked against edits, since it changes nothing on the page. Answers 404 when the caller has no open suggestion there, or may not read the page. Sends no webhook and no notification.',
+        tags: ['Approvals'],
+        params: {
+          type: 'object',
+          properties: {
+            siteId: { type: 'string', format: 'uuid' },
+            pageId: { type: 'string', format: 'uuid' }
+          },
+          required: ['siteId', 'pageId']
+        },
+        response: {
+          204: {
+            description: 'Suggestion withdrawn'
+          }
+        }
+      }
+    },
+    async (req, reply) => {
+      const actor = actorFrom(req)
+      if (!actor) {
+        return reply.unauthorized('Withdrawing a suggestion requires a logged in user.')
+      }
+      const page = await loadSuggestablePage(req, req.params.siteId, req.params.pageId)
+      if (!page) {
+        return reply.notFound('This page does not exist.')
+      }
+      const submissionId = await WIKI.models.approvals.withdrawSubmission(page.id, actor.id)
+      if (!submissionId) {
+        return reply.notFound('You have no open suggestion on this page.')
+      }
+
+      await audit(req, 'page', 'withdrawPageEdit', {
+        submissionId,
+        pageId: page.id,
+        siteId: req.params.siteId,
+        locale: page.locale,
+        path: page.path
+      })
+      return reply.code(204).send()
     }
   )
 }

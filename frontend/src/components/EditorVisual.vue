@@ -1579,10 +1579,14 @@ function ensureBlockLoaded(tag) {
  *
  * Nothing is uploaded here: each becomes a pending asset behind a `blob:` URL, and
  * `UploadPendingAssetsDialog` sends them on save and rewrites those URLs. The same rule as the
- * Markdown editor, including the refusal while suggesting an edit — nothing would ever send them.
+ * Markdown editor, including who may attach a file to a suggested edit.
  */
 function insertFilesAsAssets(files) {
-  if (editorStore.mode === 'suggest') {
+  // -> Uploaded with the submit, as with a save, for a signed-in author who may upload here
+  if (
+    editorStore.mode === 'suggest' &&
+    !(userStore.authenticated && userStore.pagePermissions.includes('write:assets'))
+  ) {
     notify({ type: 'warning', message: t('editor.pendingAssetsNotInSuggestions') })
     return
   }

@@ -1786,6 +1786,9 @@ watch(
             message: t('editor.editLocked'),
             caption: t('editor.editLockedHint')
           })
+        } else if (err.message === 'ERR_PAGE_MANAGED_CLOSED') {
+          // -> A managed page closed to suggestions is read-only for a reader who cannot publish
+          notify({ type: 'negative', message: t('common.page.managedClosed') })
         } else {
           notify({ type: 'negative', message: t('editor.openFailed'), caption: err.message })
         }

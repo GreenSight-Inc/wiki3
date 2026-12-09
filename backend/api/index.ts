@@ -65,6 +65,7 @@ async function routes(app: FastifyInstance) {
   app.register(import('./pageLifecycle.ts'))
   app.register(import('./pageOwners.ts'))
   app.register(import('./pageSignOff.ts'))
+  app.register(import('./pageManagers.ts'))
   app.register(import('./personalTokens.ts'))
   app.register(import('./ratings.ts'))
   app.register(import('./scheduler.ts'), { prefix: '/scheduler' })

@@ -133,10 +133,38 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
           patch: {
             type: 'string',
             description: 'Unified diff against the page as it stood when the suggestion was made.'
+          },
+          proposed: {
+            anyOf: [{ type: 'null' }, { $ref: 'SuggestedProps#' }],
+            description:
+              'The property changes the suggestion carries, which only a suggestion on a managed page can. A null field changes nothing. Null for a suggestion that changes no property.'
+          },
+          current: {
+            type: 'object',
+            description: 'The title, description and tags of the page as it stands.',
+            properties: {
+              title: { type: 'string' },
+              description: { type: 'string' },
+              tags: { type: 'array', items: { type: 'string' } }
+            }
           }
         }
       }
     ]
+  })
+
+  /**
+   * SUGGESTED PROPS - The property changes a suggestion on a managed page carries
+   */
+  app.addSchema({
+    $id: 'SuggestedProps',
+    type: 'object',
+    description: 'A new title, description and tag set. A null field changes nothing on the page.',
+    properties: {
+      title: { type: ['string', 'null'] },
+      description: { type: ['string', 'null'] },
+      tags: { anyOf: [{ type: 'null' }, { type: 'array', items: { type: 'string' } }] }
+    }
   })
 
   /**

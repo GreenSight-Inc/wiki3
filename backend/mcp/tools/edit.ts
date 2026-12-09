@@ -399,6 +399,12 @@ const updatePage: McpTool<
         'You may not edit this page. Use suggest_edit to send the change to its reviewers, or post_comment to point out what is wrong.'
       )
     }
+    // -> A managed page takes a direct write from its publishers only; everybody else suggests
+    if (!(await WIKI.models.pageManagers.mayPublish(page, actor))) {
+      throw new ToolError(
+        'This page is managed. Use suggest_edit to send your change to its managers.'
+      )
+    }
     if (!WRITABLE_EDITORS.has(page.editor)) {
       throw new ToolError(
         `This page is written with the ${page.editor} editor, which is not prose an assistant can edit.`

@@ -158,7 +158,11 @@
                         Writes over the page, so it reads as the one destructive thing in here — the
                         same red the profile menu gives its one irreversible entry.
                       -->
-                      <w-item clickable @click="restoreVersion(version)">
+                      <!-- -> Not on a managed page this reader cannot publish to, which refuses it -->
+                      <w-item
+                        v-if="!(pageStore.isManaged && !pageStore.canPublish)"
+                        clickable
+                        @click="restoreVersion(version)">
                         <w-item-section avatar class="!min-w-0 !pr-2">
                           <w-icon name="la:undo" class="text-negative" />
                         </w-item-section>

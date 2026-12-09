@@ -1790,13 +1790,12 @@ function processContent(newContent) {
  * link to a PDF, not a broken picture. The name is the image's alt text as well, which is both what the
  * handler this replaces did and better than nothing for a reader who cannot see it.
  *
- * Except while suggesting an edit, where files are refused outright. A pending asset is uploaded when
- * the page is SAVED, and submitting a suggestion is not a save — nothing would ever send these, so the
- * markdown would keep a `blob:` URL that dies with the tab. Nor is that only plumbing: somebody
- * suggesting an edit is by definition somebody without write access to this page, and filing their
- * files into the wiki beside it is not a decision this flow gets to make. Carrying an attachment on a
- * suggestion is a feature, and until there is one, the refusal is said out loud — the paste has already
- * been taken off the browser by the time this runs, so a silent return is a paste that vanished.
+ * While suggesting an edit, files are taken only from a signed-in author holding `write:assets` here:
+ * submitting uploads them first, as a save does (`submitSuggestionCommit` in `PageHeader.vue`), and
+ * from then on they are ordinary assets that author could have uploaded anyway. Anybody else is
+ * refused, since filing their files into the wiki beside the page is not a decision this flow gets to
+ * make. The refusal is said out loud -- the paste has already been taken off the browser by the time
+ * this runs, so a silent return is a paste that vanished.
  */
 function insertFilesAsAssets(files) {
   // -> A live note has no save to upload them on, so they go up now and nowhere near the File Manager
@@ -1804,7 +1803,11 @@ function insertFilesAsAssets(files) {
     uploadNoteImages(files)
     return
   }
-  if (editorStore.mode === 'suggest') {
+  // -> Uploaded with the submit, as with a save, for a signed-in author who may upload here
+  if (
+    editorStore.mode === 'suggest' &&
+    !(userStore.authenticated && userStore.pagePermissions.includes('write:assets'))
+  ) {
     notify({
       type: 'warning',
       message: t('editor.pendingAssetsNotInSuggestions')

@@ -205,6 +205,29 @@ export const usePageStore = defineStore('page', {
      * not told. Like `ownership`, not a page field: edited as `editorStore.watchers`.
      */
     watchers: null,
+    /**
+     * Whether the page is managed: only a publisher saves it directly, and everybody else who can
+     * edit it suggests. See `models/pageManagers.ts` on the server.
+     */
+    isManaged: false,
+    /**
+     * The users and groups that manage the page, as the server last answered: `{ users, groups }`
+     * (see `PageManagers` in the API), or null for a reader who may not edit the page and so is not
+     * told. Like `ownership`, not a page field: edited as `editorStore.managers`.
+     */
+    managers: null,
+    /** Whether a save by this reader goes straight to the page, rather than into a suggestion. */
+    canPublish: false,
+    /** Whether this reader is one of the page's managers, regardless of whether it is managed now. */
+    isManager: false,
+    /** Whether this reader may change whether the page is managed and who manages it. */
+    canChangeManagers: false,
+    /**
+     * The live title, description and tags, kept while a suggestion on a managed page is open in the
+     * editor: suggest mode edits those three in this store, and the page view shows the live values
+     * again once the suggestion is submitted or discarded. Null outside suggest mode.
+     */
+    suggestBase: null,
     /** What a lifecycle rule put over the article, `{ message, icon, ruleId, setAt }`, or null. */
     lifecycleBanner: null,
     /** Whether this reader may take the banner down, by marking the page reviewed. */
@@ -509,7 +532,8 @@ export const usePageStore = defineStore('page', {
             ownership: null,
             lifecycleRules: null,
             signOff: null,
-            watchers: null
+            watchers: null,
+            managers: null
           })
         })
       } catch (err) {
@@ -640,6 +664,9 @@ export const usePageStore = defineStore('page', {
         hasOpenSuggestion: viewer.hasOpenSuggestion === true,
         canReview: viewer.canReview === true,
         canMarkReviewed: viewer.canMarkReviewed === true,
+        canPublish: viewer.canPublish === true,
+        isManager: viewer.isManager === true,
+        canChangeManagers: viewer.canChangeManagers === true,
         pendingSubmissions: viewer.pendingSubmissions ?? [],
         isWatching: viewer.isWatching === true,
         unreadNotifications: viewer.unreadNotifications ?? [],
@@ -716,6 +743,12 @@ export const usePageStore = defineStore('page', {
           signOff: null,
           signOffSettings: null,
           watchers: null,
+          isManaged: false,
+          managers: null,
+          canPublish: false,
+          isManager: false,
+          canChangeManagers: false,
+          suggestBase: null,
           notFound: true,
           // -> Not the previous page's: what the sidebar shows here is the folder's, or what a page here
           //    would inherit
@@ -969,6 +1002,11 @@ export const usePageStore = defineStore('page', {
         watchers: { users: [], groups: [] },
         // -> Not the page this one was started from: a copy of a locked page is a new, open one
         isEditLocked: false,
+        // -> Nor managed: a new page is never managed, and its managers are set once it exists
+        isManaged: false,
+        managers: null,
+        canChangeManagers: false,
+        suggestBase: null,
         // -> The page being created is very often the one that was missing, and it is not missing now
         notFound: false,
         folderId: '',
@@ -1192,8 +1230,22 @@ export const usePageStore = defineStore('page', {
         content: resp.content ?? '',
         contentLoaded: true,
         canSuggestEdits: true,
-        hasOpenSuggestion: Boolean(resp.submission)
+        hasOpenSuggestion: Boolean(resp.submission),
+        // -> The live values, put back once the suggestion is submitted or discarded
+        suggestBase: {
+          title: this.title,
+          description: this.description,
+          tags: [...(this.tags ?? [])]
+        }
       })
+      // -> An open suggestion on a managed page reopens with the properties it proposes
+      if (resp.proposed) {
+        this.$patch({
+          ...(resp.proposed.title !== null && { title: resp.proposed.title }),
+          ...(resp.proposed.description !== null && { description: resp.proposed.description }),
+          ...(resp.proposed.tags !== null && { tags: resp.proposed.tags })
+        })
+      }
 
       if (!editorStore.configIsLoaded) {
         await editorStore.fetchConfigs()
@@ -1219,7 +1271,12 @@ export const usePageStore = defineStore('page', {
         json: {
           content: this.content,
           ...(guestName ? { guestName } : {}),
-          ...(guestEmail ? { guestEmail } : {})
+          ...(guestEmail ? { guestEmail } : {}),
+          // -> A suggestion on a managed page carries these three as well; the server keeps only
+          //    the ones that differ from the page
+          ...(this.isManaged
+            ? { title: this.title, description: this.description, tags: this.tags ?? [] }
+            : {})
         }
       }).json()
       if (!resp?.ok) {
@@ -1228,7 +1285,30 @@ export const usePageStore = defineStore('page', {
       // -> Submitting is the suggestion's save: nothing typed into it is unsaved any more
       useEditorStore().settleChanges()
       this.hasOpenSuggestion = true
+      this.restoreSuggestBase()
       return resp.submission
+    },
+    /**
+     * PAGE - WITHDRAW SUGGESTED EDITS
+     *
+     * Deletes this reader's own open suggestion, so that its reviewers no longer see it. Allowed
+     * whether or not the page still takes suggestions.
+     */
+    async pageWithdrawSuggestion() {
+      const siteStore = useSiteStore()
+      await API_CLIENT.delete(`sites/${siteStore.id}/pages/${this.id}/suggestions/self`)
+      useEditorStore().settleChanges()
+      this.hasOpenSuggestion = false
+      this.restoreSuggestBase()
+    },
+    /**
+     * Put the live title, description and tags back after a suggestion on a managed page, which edits
+     * them in this store. Nothing to do outside suggest mode.
+     */
+    restoreSuggestBase() {
+      if (this.suggestBase) {
+        this.$patch({ ...this.suggestBase, suggestBase: null })
+      }
     },
     /**
      * PAGE - EDIT
@@ -1286,6 +1366,23 @@ export const usePageStore = defineStore('page', {
       */
       if (this.isEditLocked) {
         throw new Error('ERR_PAGE_EDIT_LOCKED')
+      }
+      /*
+        A managed page takes a direct save from its publishers only, so everybody else who followed
+        Edit, or a link into the editor, is put in suggest mode instead. A managed page closed to
+        suggestions is read-only for them, which the caller explains.
+      */
+      if (this.isManaged && !this.canPublish) {
+        try {
+          await this.pageSuggest()
+        } catch (err) {
+          throw new Error(
+            err.message === 'ERR_SUGGESTIONS_NOT_ALLOWED' && !this.allowContributions
+              ? 'ERR_PAGE_MANAGED_CLOSED'
+              : err.message
+          )
+        }
+        return
       }
 
       if (!editorStore.configIsLoaded) {
@@ -1405,8 +1502,8 @@ export const usePageStore = defineStore('page', {
     /**
      * PAGE SAVE
      *
-     * The page, and then its owners, its lifecycle rules, its sign-off and its watchers if they were
-     * changed.
+     * The page, and then its owners, its lifecycle rules, its sign-off, its watchers and its managers
+     * if they were changed.
      * Separate requests because none of them is page content: a save of the page records a version, and they are in no
      * version. Which is also why a save that changed nothing BUT those sends the page not at all -- it
      * would record a version that differs from the one before it in nothing.
@@ -1419,12 +1516,13 @@ export const usePageStore = defineStore('page', {
       const lifecycleRules = editorStore.lifecycleRules
       const signOff = editorStore.signOff
       const watchers = editorStore.watchers
+      const managers = editorStore.managers
       // -> What has not gone up yet, and is put back as pending if anything below fails
-      let unsent = { ownership, lifecycleRules, signOff, watchers }
+      let unsent = { ownership, lifecycleRules, signOff, watchers, managers }
       try {
         if (
           isCreate ||
-          (!ownership && !lifecycleRules && !signOff && !watchers) ||
+          (!ownership && !lifecycleRules && !signOff && !watchers && !managers) ||
           editorStore.hasPendingPageChanges
         ) {
           await this.pageSaveFields()
@@ -1458,6 +1556,11 @@ export const usePageStore = defineStore('page', {
           await this.pageSaveWatchers(watchers)
           unsent = { ...unsent, watchers: null }
         }
+        // -> Last: a manager who removes themselves can change nothing above once this is saved
+        if (managers) {
+          await this.pageSaveManagers(managers)
+          unsent = { ...unsent, managers: null }
+        }
         // -> A save records a new version, which clears the sign-off the header is showing
         if (this.signOff && !signOff) {
           await this.pageLoadSignOff().catch((err) => console.warn(err))
@@ -1477,7 +1580,8 @@ export const usePageStore = defineStore('page', {
           ownership: unsent.ownership ?? editorStore.ownership,
           lifecycleRules: unsent.lifecycleRules ?? editorStore.lifecycleRules,
           signOff: unsent.signOff ?? editorStore.signOff,
-          watchers: unsent.watchers ?? editorStore.watchers
+          watchers: unsent.watchers ?? editorStore.watchers,
+          managers: unsent.managers ?? editorStore.managers
         })
         console.warn(err)
         throw err
@@ -1734,6 +1838,31 @@ export const usePageStore = defineStore('page', {
       editorStore.settleChanges()
     },
     /**
+     * PAGE SAVE - MANAGERS
+     *
+     * Whether the page is managed and who manages it, as the properties panel set them. Left pending
+     * by `pageSave` when it fails, as the owners are. What the reader may do afterwards (a manager who
+     * removed themselves may no longer publish) comes with the next load of the page; the server asks
+     * it again on every write regardless of what this store holds.
+     *
+     * @param managers `{ isManaged, users, groups }`, as `editorStore.managers` holds it
+     */
+    async pageSaveManagers({ isManaged, users, groups }) {
+      const editorStore = useEditorStore()
+      const siteStore = useSiteStore()
+      const resp = unwrap(
+        await API_CLIENT.put(`sites/${siteStore.id}/pages/${this.id}/managers`, {
+          json: {
+            isManaged,
+            users: users.map((user) => user.id),
+            groups: groups.map((group) => group.id)
+          }
+        }).json()
+      )
+      this.$patch({ isManaged: resp.isManaged, managers: resp.managers })
+      editorStore.settleChanges()
+    },
+    /**
      * PAGE - RECORD SIGN-OFF
      *
      * The reader's verdict on the version they read, as one of its approvers.
@@ -1781,6 +1910,8 @@ export const usePageStore = defineStore('page', {
      */
     async cancelPageEdit() {
       const editorStore = useEditorStore()
+      // -> A suggestion on a managed page edited the title, description and tags in this store
+      this.restoreSuggestBase()
       if (this.router.currentRoute.value.path.startsWith('/_edit')) {
         // -> Awaited for the same reason as in `pageSave`: the editor closes when this resolves
         await this.router.replace(this.editorExitPath)

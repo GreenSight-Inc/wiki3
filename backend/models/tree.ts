@@ -151,6 +151,8 @@ export interface DeletedEntry {
 
 /** An entry under a folder, as `getBranch` describes it for a permission check. */
 export interface BranchEntry {
+  /** The tree entry's id, which for a page is the page's own. */
+  id: string
   type: TreeItemType
   /** Slash-separated path of the entry itself, from the site root. */
   path: string
@@ -791,6 +793,7 @@ class Tree {
   }): Promise<BranchEntry[]> {
     const rows = await WIKI.db
       .select({
+        id: treeTable.id,
         type: treeTable.type,
         folderPath: treeTable.folderPath,
         fileName: treeTable.fileName,
@@ -811,6 +814,7 @@ class Tree {
     return rows.map((row) => {
       const parent = decodeTreePath(row.folderPath)
       return {
+        id: row.id,
         type: row.type,
         path: parent ? `${parent}/${row.fileName}` : row.fileName,
         locale: row.locale,

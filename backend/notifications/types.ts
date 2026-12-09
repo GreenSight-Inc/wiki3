@@ -10,6 +10,8 @@ export const NOTIFICATION_EVENT_KINDS = [
   'page:rename',
   'page:delete',
   'submission:new',
+  'submission:approve',
+  'submission:reject',
   'comment:new',
   'comment:edit',
   'feedback:status',
@@ -90,13 +92,19 @@ export interface NotificationEventData {
   parentAuthorId?: string | null
   /**
    * `comment:*`: the first few lines, as typed. Markdown, never HTML. `page:lifecycle`: the rule's
-   * name. `page:signOffChanges`: the start of what the approver asked for.
+   * name. `page:signOffChanges`: the start of what the approver asked for. `submission:reject`: the
+   * reviewer's whole comment, at most 1000 characters.
    */
   excerpt?: string
   /** `comment:*`: the handles written in it, lowercased. On an edit, only the ones that are new. */
   mentionHandles?: string[]
-  /** `submission:new` */
+  /** `submission:new`, `submission:approve` and `submission:reject` */
   submissionId?: string
+  /**
+   * `submission:approve` and `submission:reject`: the account that suggested the edit, who is told
+   * of the outcome. Null for a guest suggestion, which tells nobody.
+   */
+  submissionAuthorId?: string | null
   /** `feedback:status`: where the idea was, and where it is now. */
   statusFrom?: string
   statusTo?: string

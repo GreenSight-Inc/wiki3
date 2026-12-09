@@ -70,6 +70,18 @@
           <div class="text-caption">{{ t('editor.props.editLockedWarningHint') }}</div>
         </w-banner>
       </w-card-section>
+      <!--
+        What a suggestion on a managed page carries: the text, the title, the description and the
+        tags. Every other field below still shows, and is not sent.
+      -->
+      <w-card-section v-if="editorStore.mode === `suggest` && pageStore.isManaged" class="pb-0">
+        <w-banner class="bg-orange-1 text-orange-9 dark:bg-orange-9/30 dark:text-orange-2" dense>
+          <template #avatar>
+            <w-icon name="la:user-shield" size="20px" />
+          </template>
+          <div class="text-caption">{{ t('editor.props.suggestCarries') }}</div>
+        </w-banner>
+      </w-card-section>
       <w-card-section id="refCardInfo">
         <div class="w-section-header">{{ t('editor.props.info') }}</div>
         <w-form class="gap-2">
@@ -452,6 +464,115 @@
             </div>
             <div class="text-caption text-black/54 dark:text-white/60">
               {{ t('editor.props.watchersReadOnly') }}
+            </div>
+          </template>
+        </w-form>
+      </w-card-section>
+      <!--
+        Whether the page is managed and who manages it. Changed by somebody who may manage the page or
+        by one of its managers who may edit it (`PUT …/managers`); read-only for any other writer, and
+        not shown to anybody else, nor in suggest mode. Saved with the page save, in no version.
+      -->
+      <w-card-section id="refCardManaged" v-if="showManagedSection">
+        <div class="w-section-header">{{ t('editor.props.managed') }}</div>
+        <w-form class="gap-4">
+          <div class="text-caption">{{ t('editor.props.managedHint') }}</div>
+          <template v-if="pageStore.canChangeManagers">
+            <w-toggle
+              :model-value="managed.isManaged"
+              dense
+              :label="t(`editor.props.managedToggle`)"
+              color="primary"
+              checked-icon="la:check"
+              unchecked-icon="la:times"
+              @update:model-value="updateManagedSwitch" />
+            <w-banner
+              v-if="managed.isManaged && managed.users.length + managed.groups.length < 1"
+              class="bg-orange-1 text-orange-9 dark:bg-orange-9/30 dark:text-orange-2"
+              dense>
+              <template #avatar>
+                <w-icon name="la:exclamation-triangle" size="20px" />
+              </template>
+              <div class="text-caption">{{ t('editor.props.managedEmpty') }}</div>
+            </w-banner>
+            <w-select
+              v-if="mayListUsers"
+              :model-value="managed.users"
+              :options="state.userOptions"
+              :label="t(`editor.props.managedUsers`)"
+              :no-options-label="t(`editor.props.ownersNoResults`)"
+              :loading="state.ownerLookups > 0"
+              option-value="id"
+              option-label="name"
+              multiple
+              use-input
+              use-chips
+              remote-filter
+              outlined
+              dense
+              @filter="lookupUsers"
+              @update:model-value="updateManagerUsers" />
+            <!-- -> Without a lookup rung nobody can be added, but a manager can still be removed -->
+            <template v-else>
+              <div class="text-caption text-black/54 dark:text-white/60">
+                {{ t('editor.props.managedNoListUsers') }}
+              </div>
+              <div v-if="managed.users.length > 0" class="flex flex-wrap gap-1">
+                <w-chip
+                  v-for="usr of managed.users"
+                  :key="usr.id"
+                  :label="usr.name"
+                  :remove-label="t('editor.props.managedRemove', { name: usr.name })"
+                  size="sm"
+                  removable
+                  @remove="removeManagerUser(usr.id)" />
+              </div>
+            </template>
+            <w-select
+              v-if="mayListGroups"
+              :model-value="managed.groups"
+              :options="state.groupOptions"
+              :label="t(`editor.props.managedGroups`)"
+              :no-options-label="t(`editor.props.ownersNoResults`)"
+              :loading="state.ownerLookups > 0"
+              option-value="id"
+              option-label="name"
+              multiple
+              use-input
+              use-chips
+              remote-filter
+              outlined
+              dense
+              @filter="lookupGroups"
+              @update:model-value="updateManagerGroups" />
+            <template v-else>
+              <div class="text-caption text-black/54 dark:text-white/60">
+                {{ t('editor.props.managedNoListGroups') }}
+              </div>
+              <div v-if="managed.groups.length > 0" class="flex flex-wrap gap-1">
+                <w-chip
+                  v-for="grp of managed.groups"
+                  :key="grp.id"
+                  :label="grp.name"
+                  :remove-label="t('editor.props.managedRemove', { name: grp.name })"
+                  size="sm"
+                  removable
+                  @remove="removeManagerGroup(grp.id)" />
+              </div>
+            </template>
+          </template>
+          <template v-else>
+            <div v-if="managed.isManaged">
+              <w-chip icon="la:user-shield" :label="t(`common.page.managed`)" size="sm" />
+            </div>
+            <div
+              v-if="managed.users.length + managed.groups.length > 0"
+              class="flex flex-wrap gap-1">
+              <w-chip v-for="usr of managed.users" :key="usr.id" :label="usr.name" size="sm" />
+              <w-chip v-for="grp of managed.groups" :key="grp.id" :label="grp.name" size="sm" />
+            </div>
+            <div class="text-caption text-black/54 dark:text-white/60">
+              {{ t('editor.props.managedReadOnly') }}
             </div>
           </template>
         </w-form>
@@ -987,6 +1108,22 @@ const showWatchersSection = computed(
 const watchers = computed(
   () => editorStore.watchers ?? pageStore.watchers ?? { users: [], groups: [] }
 )
+/*
+  Whether the page is managed and who manages it, as this panel has them: the pending edit, else what
+  the server last said. `pageStore.managers` is null for a reader the server does not tell, which is
+  anybody who may neither edit nor manage the page. Never in suggest mode, which saves none of it.
+*/
+const showManagedSection = computed(
+  () => editorStore.mode !== 'suggest' && pageStore.managers !== null
+)
+const managed = computed(
+  () =>
+    editorStore.managers ?? {
+      isManaged: pageStore.isManaged,
+      users: pageStore.managers?.users ?? [],
+      groups: pageStore.managers?.groups ?? []
+    }
+)
 const signOffModeLabels = {
   off: 'editor.props.signOffModeOff',
   review: 'editor.props.signOffModeReview',
@@ -1063,6 +1200,12 @@ const quickaccess = computed(() =>
       icon: 'la:bell',
       label: t('editor.props.watchers'),
       shown: showWatchersSection.value
+    },
+    {
+      key: 'refCardManaged',
+      icon: 'la:user-shield',
+      label: t('editor.props.managed'),
+      shown: showManagedSection.value
     },
     { key: 'refCardPublishState', icon: 'la:power-off', label: t('editor.props.publishState') },
     { key: 'refCardRelations', icon: 'la:sun', label: t('editor.props.relations') },
@@ -1213,6 +1356,37 @@ function sameWatchers(a, b) {
       .sort()
       .join()
   return ids(a.users) === ids(b.users) && ids(a.groups) === ids(b.groups)
+}
+
+/**
+ * Change the managed switch or the managers, as a pending edit beside the page -- see
+ * `editorStore.managers`. Back to nothing pending once it matches what is stored again. Saving it
+ * records no version.
+ */
+function updateManaged(patch) {
+  const next = { ...managed.value, ...patch }
+  const stored = {
+    isManaged: pageStore.isManaged,
+    users: pageStore.managers?.users ?? [],
+    groups: pageStore.managers?.groups ?? []
+  }
+  editorStore.managers =
+    next.isManaged === stored.isManaged && sameWatchers(next, stored) ? null : next
+}
+function updateManagedSwitch(isManaged) {
+  updateManaged({ isManaged })
+}
+function updateManagerUsers(users) {
+  updateManaged({ users })
+}
+function updateManagerGroups(groups) {
+  updateManaged({ groups })
+}
+function removeManagerUser(id) {
+  updateManaged({ users: managed.value.users.filter((usr) => usr.id !== id) })
+}
+function removeManagerGroup(id) {
+  updateManaged({ groups: managed.value.groups.filter((grp) => grp.id !== id) })
 }
 
 /*

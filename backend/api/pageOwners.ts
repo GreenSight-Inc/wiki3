@@ -86,6 +86,8 @@ async function routes(app: FastifyInstance) {
       }
       // -> Its owners are among its properties, which a lock holds as it holds the page itself
       WIKI.models.pages.assertEditable(page)
+      // -> And only a publisher changes them on a managed page, as for any other property
+      await WIKI.models.pageManagers.assertMayPublish(page, actor)
 
       const { mode } = req.body
       const ids = mode === 'creator' ? [] : [...new Set(req.body.ids ?? [])]

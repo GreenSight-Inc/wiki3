@@ -135,6 +135,54 @@
         rounded>
         {{ t('inbox.reviewStaleHint') }}
       </w-banner>
+      <!--
+        The title, description and tags a suggestion on a managed page proposes, above the text diff:
+        accepting writes them into the same version as the text. Only what changes is shown.
+      -->
+      <w-card
+        v-if="proposed"
+        class="mx-4 mb-2 flex-none border border-black/12 dark:border-white/12"
+        flat>
+        <w-card-section class="py-2">
+          <div class="text-subtitle2">{{ t('inbox.reviewProps') }}</div>
+        </w-card-section>
+        <w-card-section class="pt-0 flex flex-col gap-2">
+          <div v-for="row of proposedTextRows" :key="row.key">
+            <div class="text-caption text-grey">{{ t(row.label) }}</div>
+            <div class="text-body2">
+              <span class="text-grey">{{ t('inbox.reviewPropCurrent') }}:</span>
+              <del class="ms-1">{{ row.current }}</del>
+            </div>
+            <div class="text-body2">
+              <span class="text-grey">{{ t('inbox.reviewPropProposed') }}:</span>
+              <strong class="ms-1">{{ row.proposed }}</strong>
+            </div>
+          </div>
+          <div v-if="proposedTags">
+            <div class="text-caption text-grey">{{ t('inbox.reviewPropTags') }}</div>
+            <div v-if="proposedTags.added.length > 0" class="flex flex-wrap items-center gap-1">
+              <span class="text-body2 text-grey">{{ t('inbox.reviewTagsAdded') }}:</span>
+              <w-chip
+                v-for="tag of proposedTags.added"
+                :key="`added-` + tag"
+                :label="tag"
+                color="positive"
+                text-color="white"
+                size="sm" />
+            </div>
+            <div v-if="proposedTags.removed.length > 0" class="flex flex-wrap items-center gap-1">
+              <span class="text-body2 text-grey">{{ t('inbox.reviewTagsRemoved') }}:</span>
+              <w-chip
+                v-for="tag of proposedTags.removed"
+                :key="`removed-` + tag"
+                :label="tag"
+                color="negative"
+                text-color="white"
+                size="sm" />
+            </div>
+          </div>
+        </w-card-section>
+      </w-card>
       <div class="flex-none px-4 pb-2 text-caption text-grey">
         {{ t('inbox.reviewDiffHint') }}
       </div>
@@ -148,7 +196,16 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import * as monaco from 'monaco-editor'
@@ -158,7 +215,7 @@ import { MarkdownRenderer } from '@/renderers/markdown'
 import { useDark } from '@/composables/dark'
 import { useMeta } from '@/composables/meta'
 import { notify } from '@/composables/notify'
-import { confirm } from '@/composables/dialog'
+import { confirm, dialog } from '@/composables/dialog'
 
 import { useEditorStore } from '@/stores/editor'
 import { useSiteStore } from '@/stores/site'
@@ -200,6 +257,38 @@ const state = reactive({
   submissions: [],
   /** The submission being reviewed, with both sides of the diff. Null while the queue is showing. */
   selected: null
+})
+
+// COMPUTED
+
+/** The property changes the open suggestion proposes, or null for one that changes none. */
+const proposed = computed(() => state.selected?.proposed ?? null)
+
+/** The title and the description, each where the suggestion changes it. */
+const proposedTextRows = computed(() => {
+  const current = state.selected?.current ?? {}
+  return [
+    { key: 'title', label: 'inbox.reviewPropTitle' },
+    { key: 'description', label: 'inbox.reviewPropDescription' }
+  ]
+    .filter((row) => typeof proposed.value?.[row.key] === 'string')
+    .map((row) => ({
+      ...row,
+      current: current[row.key] ?? '',
+      proposed: proposed.value[row.key]
+    }))
+})
+
+/** The tags the suggestion adds and removes, or null when it leaves them as they are. */
+const proposedTags = computed(() => {
+  if (!Array.isArray(proposed.value?.tags)) {
+    return null
+  }
+  const current = state.selected?.current?.tags ?? []
+  return {
+    added: proposed.value.tags.filter((tag) => !current.includes(tag)),
+    removed: current.filter((tag) => !proposed.value.tags.includes(tag))
+  }
 })
 
 // REFS
@@ -451,17 +540,15 @@ function approveSubmission() {
 }
 
 function rejectSubmission() {
-  confirm({
-    title: t('inbox.reviewDecline'),
-    message: t('inbox.reviewDeclineConfirm'),
-    cancel: true,
-    color: 'negative',
-    okLabel: t('inbox.reviewDecline')
-  }).onOk(async () => {
+  // -> With an optional comment, which the author receives with the notice that it was declined
+  dialog({
+    component: defineAsyncComponent(() => import('../components/SuggestionDeclineDialog.vue'))
+  }).onOk(async ({ comment }) => {
     state.loading++
     try {
       const resp = await API_CLIENT.post(
-        `sites/${siteStore.id}/approvals/submissions/${state.selected.id}/reject`
+        `sites/${siteStore.id}/approvals/submissions/${state.selected.id}/reject`,
+        { json: comment ? { comment } : {} }
       ).json()
       if (!resp?.ok) {
         throw new Error(resp?.message || 'An unexpected error occured.')

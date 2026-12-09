@@ -34,6 +34,7 @@ import { pageGraph } from './pageGraph.ts'
 import { pageHistory } from './pageHistory.ts'
 import { pageLifecycle } from './pageLifecycle.ts'
 import { pageLinks } from './pageLinks.ts'
+import { pageManagers } from './pageManagers.ts'
 import { pageOwners } from './pageOwners.ts'
 import { pageProblems } from './pageProblems.ts'
 import { pageRatings } from './pageRatings.ts'
@@ -92,6 +93,7 @@ export default {
   pageHistory,
   pageLifecycle,
   pageLinks,
+  pageManagers,
   pageOwners,
   pageProblems,
   pageRatings,

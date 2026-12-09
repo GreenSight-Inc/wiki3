@@ -113,7 +113,7 @@
         @click="emit(`branch`)" />
       <!-- -> The same orange every page header gives the action that changes the page -->
       <w-btn
-        v-if="canRestore"
+        v-if="canRestore && !isManagedForReader"
         class="acrylic-btn ml-2"
         flat
         icon="la:undo"
@@ -165,6 +165,7 @@ import { useI18n } from 'vue-i18n'
 import { useDark } from '@/composables/dark'
 import { useMinWidth } from '@/composables/screen'
 
+import { usePageStore } from '@/stores/page'
 import { useSiteStore } from '@/stores/site'
 
 import { pageIconColorClass, pageIconColorValue } from '@/helpers/pageIconColors'
@@ -207,6 +208,7 @@ defineProps({
 
 // STORES
 
+const pageStore = usePageStore()
 const siteStore = useSiteStore()
 
 // COMPOSABLES
@@ -226,6 +228,12 @@ const { t } = useI18n()
  */
 const isAtLeastSm = useMinWidth(600)
 const iconSize = computed(() => (isAtLeastSm.value ? '64px' : '32px'))
+
+/**
+ * A managed page this reader cannot publish to: a restore is a save, which the server refuses, so it
+ * is not offered.
+ */
+const isManagedForReader = computed(() => pageStore.isManaged && !pageStore.canPublish)
 
 // METHODS
 

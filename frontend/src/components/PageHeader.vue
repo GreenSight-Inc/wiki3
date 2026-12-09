@@ -71,7 +71,7 @@
       :lang="pageStore.locale">
       <div class="text-h4 page-header-title">
         <span
-          v-if="isEditing"
+          v-if="isEditingText"
           ref="titleEl"
           class="page-header-editable"
           :dir="contentDir"
@@ -88,7 +88,7 @@
       </div>
       <div class="text-subtitle2 page-header-subtitle">
         <span
-          v-if="isEditing"
+          v-if="isEditingText"
           ref="descriptionEl"
           class="page-header-editable"
           :dir="contentDir"
@@ -268,6 +268,18 @@
             :label="signOffLabel" />
           <w-tooltip>{{ t('common.page.signOff.title') }}</w-tooltip>
         </w-btn>
+        <!--
+          That only its managers publish to this page, for every reader. The names are for whoever may
+          edit the page, which is who the server hands them to; everybody else reads the hint.
+        -->
+        <span v-if="pageStore.isManaged" class="ms-4 inline-flex" data-tooltip-anchor>
+          <w-chip
+            class="dark:text-white"
+            size="sm"
+            icon="la:user-shield"
+            :label="t(`common.page.managed`)" />
+          <w-tooltip>{{ managedTooltip }}</w-tooltip>
+        </span>
       </template>
       <template v-if="editorStore.isActive">
         <!--
@@ -296,7 +308,7 @@
         button that vanishes says nothing, and the reader may well hold the permission it used to need.
         The span is what the tooltip hangs on, since a disabled button takes no hover of its own.
       -->
-      <template v-if="!editorStore.isActive && userStore.can(`write:pages`)">
+      <template v-if="!editorStore.isActive && userStore.can(`write:pages`) && !isManagedForReader">
         <span v-if="pageStore.isEditLocked" class="ms-4 inline-flex" data-tooltip-anchor>
           <w-btn
             class="acrylic-btn"
@@ -363,6 +375,31 @@
           no-caps
           @click="suggestEdits" />
       </template>
+      <!--
+        A managed page closed to suggestions, for an editor who is not one of its publishers: they may
+        neither save nor suggest, so the label says why in place of both buttons. An open suggestion
+        of theirs can still be withdrawn.
+      -->
+      <template v-else-if="isManagedClosed">
+        <span class="ms-4 inline-flex" data-tooltip-anchor>
+          <w-chip
+            class="dark:text-white"
+            size="sm"
+            icon="la:lock"
+            :label="t(`common.page.managedClosedLabel`)" />
+          <w-tooltip>{{ t('common.page.managedClosed') }}</w-tooltip>
+        </span>
+        <w-btn
+          v-if="pageStore.hasOpenSuggestion"
+          class="acrylic-btn ms-2"
+          flat
+          icon="la:undo"
+          color="negative"
+          :label="t(`common.actions.withdrawSuggestion`)"
+          :aria-label="t(`common.actions.withdrawSuggestion`)"
+          no-caps
+          @click="withdrawSuggestion" />
+      </template>
       <template v-if="editorStore.isActive || editorStore.hasPendingChanges">
         <w-btn
           class="acrylic-btn ms-2"
@@ -424,7 +461,30 @@
             </w-btn>
           </template>
         </w-btn-group>
+        <!-- After the chain above, not inside it: a `v-if` between Submit and Create would take over their `v-else` branches -->
+        <w-btn
+          class="acrylic-btn ms-2"
+          v-if="isSuggesting && pageStore.hasOpenSuggestion"
+          flat
+          icon="la:undo"
+          color="negative"
+          :label="t(`common.actions.withdrawSuggestion`)"
+          :aria-label="t(`common.actions.withdrawSuggestion`)"
+          no-caps
+          @click="withdrawSuggestion" />
       </template>
+    </div>
+    <!--
+      Under the whole row while a suggestion on a managed page is being written: the author has to know
+      that saving does not change the page, before writing rather than after.
+    -->
+    <div v-if="isSuggesting && pageStore.isManaged" class="w-full px-4 pb-2">
+      <w-banner class="bg-orange-1 text-orange-9 dark:bg-orange-9/30 dark:text-orange-2" dense>
+        <template #avatar>
+          <w-icon name="la:user-shield" size="20px" />
+        </template>
+        <div class="text-caption">{{ t('editor.managedBanner') }}</div>
+      </w-banner>
     </div>
   </div>
 </template>
@@ -443,7 +503,7 @@ import {
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
-import { dialog } from '@/composables/dialog'
+import { confirm, dialog } from '@/composables/dialog'
 import { loading } from '@/composables/loading'
 import { notify } from '@/composables/notify'
 import { useMinWidth } from '@/composables/screen'
@@ -535,6 +595,43 @@ const isSuggesting = computed(() => editorStore.isActive && editorStore.mode ===
  * Excludes suggest mode, where those are page properties the submitter has no say over.
  */
 const isEditing = computed(() => editorStore.isActive && !isSuggesting.value)
+
+/**
+ * Whether the title and the description are editable in place: while editing the page, and while
+ * suggesting an edit to a managed page, whose suggestions carry both. The icon stays read-only there.
+ */
+const isEditingText = computed(() => isEditing.value || (isSuggesting.value && pageStore.isManaged))
+
+/**
+ * A managed page this reader is not a publisher of: their save goes into a suggestion, so Edit gives
+ * way to the Suggest button below.
+ */
+const isManagedForReader = computed(() => pageStore.isManaged && !pageStore.canPublish)
+
+/**
+ * A managed page closed to suggestions, for a reader who may edit it but is not one of its publishers.
+ * A reader with `read:pages` only sees the plain managed label.
+ */
+const isManagedClosed = computed(
+  () =>
+    !editorStore.isActive &&
+    !isRedirect.value &&
+    isManagedForReader.value &&
+    !pageStore.canSuggestEdits &&
+    userStore.pagePermissions.includes('write:pages')
+)
+
+/** Who manages the page, for the label's tooltip, or the hint for a reader the server does not tell. */
+const managedTooltip = computed(() => {
+  const managers = pageStore.managers
+  if (!managers) {
+    return t('common.page.managedHint')
+  }
+  const names = [...managers.users, ...managers.groups].map((item) => item.name)
+  return names.length > 0
+    ? t('common.page.managedBy', { names: names.join(', ') })
+    : t('common.page.managedHint')
+})
 
 /** How many suggestions are waiting on this page, which is what the review badge counts. */
 const pendingCount = computed(() => pageStore.pendingSubmissions.length)
@@ -650,7 +747,7 @@ const descriptionEl = ref(null)
   arriving with the editor already open, where the elements appear in the same tick as this runs.
 */
 watch(
-  () => isEditing.value,
+  () => isEditingText.value,
   (editing) => editing && seedEditables(),
   { immediate: true }
 )
@@ -1024,12 +1121,19 @@ async function submitSuggestion() {
 }
 
 async function submitSuggestionCommit(guest = {}) {
+  // -> Pasted files go up first, as for a save, so the suggestion links to where they now are
+  try {
+    await processPendingAssets()
+  } catch {
+    return
+  }
   loading.show()
   try {
     await pageStore.pageSubmitSuggestion(guest)
     // -> Back to the page as everyone else sees it: what was typed is now a suggestion waiting for a
-    //    reviewer, not a version of the page, so leaving the editor open on it would be a lie
-    editorStore.closeEditor()
+    //    reviewer, not a version of the page, so leaving the editor open on it would be a lie. Out of
+    //    the editor's own path too, which a managed page's Edit button sends a non-publisher to
+    await pageStore.leaveEditor()
     await pageStore.pageLoad({ id: pageStore.id })
     notify({
       type: 'positive',
@@ -1044,6 +1148,39 @@ async function submitSuggestionCommit(guest = {}) {
     notify({
       type: 'negative',
       message: t('common.page.suggestSubmitFailed'),
+      caption: apiErrorMessage(err)
+    })
+  }
+  loading.hide()
+}
+
+/**
+ * Withdraw the reader's own open suggestion, after asking: it cannot be recovered. Offered in suggest
+ * mode and beside the label of a managed page closed to suggestions.
+ */
+function withdrawSuggestion() {
+  confirm({
+    title: t('common.actions.withdrawSuggestion'),
+    message: t('common.page.suggestWithdrawConfirm'),
+    cancel: true,
+    color: 'negative',
+    okLabel: t('common.actions.withdrawSuggestion')
+  }).onOk(withdrawSuggestionCommit)
+}
+
+async function withdrawSuggestionCommit() {
+  loading.show()
+  try {
+    await pageStore.pageWithdrawSuggestion()
+    if (editorStore.isActive) {
+      await pageStore.leaveEditor()
+    }
+    await pageStore.pageLoad({ id: pageStore.id })
+    notify({ type: 'positive', message: t('common.page.suggestWithdrawn') })
+  } catch (err) {
+    notify({
+      type: 'negative',
+      message: t('common.page.suggestWithdrawFailed'),
       caption: apiErrorMessage(err)
     })
   }

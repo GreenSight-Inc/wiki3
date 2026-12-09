@@ -81,6 +81,9 @@ const EXCLUDED_FROM_META = new Set([
   // -> Sign-off settings, beside the lifecycle columns: who is asked to sign a version is not part of
   //    one, and restoring an old version must not switch sign-off on or off (`models/pageSignOff.ts`)
   'signOffMode',
+  // -> Nor whether only its managers publish to it: restoring an old version must not switch the
+  //    managed mode on or off (`models/pageManagers.ts`)
+  'isManaged',
   // -> Nor this: whether the wiki offers the page as a template is not what the page says, and
   //    restoring an old version must not take it off the From Template list or put it back on
   'isTemplate',
@@ -112,7 +115,8 @@ const NOT_REPORTED_AS_CHANGED = new Set([
   'historyData',
   'isSearchableComputed',
   // -> Not page content (see `EXCLUDED_FROM_META`), so never a field a version changed
-  'signOffMode'
+  'signOffMode',
+  'isManaged'
 ])
 
 /** Who a version is attributed to. Null once that account is gone; the version stays. */

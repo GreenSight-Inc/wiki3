@@ -491,6 +491,12 @@ draft — joining the room as an ordinary participant if one is open — and the
 with the next publish. The reviewer becomes a contributor. This keeps suggestions flowing during a
 long draft, rather than queueing for its whole life. See [§14](#14-open-questions).
 
+**Managed pages (GreenSight fork).** A managed page takes a direct save from its publishers only, and
+everybody else suggests (`.claude/rules/managed-pages.md`). No name here collides with it. When this
+plan lands, `pageManagers.mayPublish` becomes one input of `drafts.mayPublish`: a non-publisher edits
+the shared draft of a managed page but cannot publish it. Accepting a suggestion into the draft keeps
+working, since the write of an accepted suggestion runs inside `pageManagers.publishingSuggestion`.
+
 ---
 
 ## 9. Permissions

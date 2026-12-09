@@ -7,6 +7,7 @@ import { pageLifecycle } from './categories/pageLifecycle.ts'
 import { reviewRequested } from './categories/reviewRequested.ts'
 import { signOffChangesRequested } from './categories/signOffChangesRequested.ts'
 import { signOffRequested } from './categories/signOffRequested.ts'
+import { suggestionReviewed } from './categories/suggestionReviewed.ts'
 import { watchedPage } from './categories/watchedPage.ts'
 import { watchedPageComment } from './categories/watchedPageComment.ts'
 import type {
@@ -37,6 +38,7 @@ export const NOTIFICATION_CATEGORIES = {
   reviewRequested,
   signOffRequested,
   signOffChangesRequested,
+  suggestionReviewed,
   pageLifecycle,
   pageCreated,
   pageDeleted

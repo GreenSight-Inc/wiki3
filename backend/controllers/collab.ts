@@ -72,6 +72,12 @@ async function routes(app: FastifyInstance) {
       if (!mayOnPage(req, 'write:pages', page)) {
         return socket.close(4403, 'You are not allowed to edit this page')
       }
+      // -> Nor somebody who is not a publisher of a managed page: they suggest, and a suggestion is a
+      //    private draft
+      const actor = { id: req.session.user!.id, ...WIKI.models.groups.actorForRequest(req) }
+      if (!(await WIKI.models.pageManagers.mayPublish(page, actor))) {
+        return socket.close(4403, 'You are not allowed to edit this page')
+      }
 
       await WIKI.collab.join(socket, { kind: 'page', id: pageId, siteId }, session, {
         userId: req.session.user!.id

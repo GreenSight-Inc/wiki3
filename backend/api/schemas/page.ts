@@ -231,6 +231,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         description:
           'The page is locked against edits — unrelated to `isLocked`, which is about its password. While set, saving, converting, moving or deleting the page, and changing its owners or lifecycle rules, answers 423, as does suggesting an edit to it. Set and cleared with `PUT …/edit-lock`, which needs `manage:pages` on the page.'
       },
+      isManaged: {
+        type: 'boolean',
+        description:
+          'The page is managed: only a publisher saves, converts or deletes it directly, which is somebody holding `write:pages` on it who is one of its managers or holds `manage:pages` on it. Everybody else who can edit it sends an edit suggestion, and a direct write answers 403 `pageManaged`. Set and cleared with `PUT …/managers`. Not part of a version.'
+      },
       isTemplate: {
         type: 'boolean',
         description:
@@ -407,6 +412,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         description:
           'The users and groups assigned to watch the page. Only for a requester holding `write:pages` or `manage:pages` on it; null for anybody else. Present when a page is fetched on its own. Not page content: changed with `PUT …/watchers`, which takes `manage:pages`, and no version records it. Personal watches are not listed here: `isWatching` is the requester’s own.'
       },
+      managers: {
+        anyOf: [{ type: 'null' }, { $ref: 'PageManagers#' }],
+        description:
+          'The users and groups that manage the page, kept while the page is not managed too. Only for a requester holding `write:pages` or `manage:pages` on it; null for anybody else. Present when a page is fetched on its own. Not page content: changed with `PUT …/managers`, and no version records it.'
+      },
       viewer: {
         type: 'object',
         description:
@@ -423,6 +433,21 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
             description:
               'The page permissions held AT THIS PATH, as this reader’s groups’ rules decide. The same answer `pages/userPermissions` gives for the path.'
           },
+          isManager: {
+            type: 'boolean',
+            description:
+              'The requester is one of the page’s managers, named or through a group, regardless of whether the page is managed now. Asked only for a signed-in requester holding `write:pages` and not `manage:pages` on it; false for anybody else.'
+          },
+          canPublish: {
+            type: 'boolean',
+            description:
+              'A save by the requester goes straight to the page: they hold `write:pages` on it, and the page is not managed, or they are one of its managers or hold `manage:pages` on it.'
+          },
+          canChangeManagers: {
+            type: 'boolean',
+            description:
+              'The requester may change whether the page is managed and who manages it (`PUT …/managers`): they hold `manage:pages` on it, or they are one of its managers and hold `write:pages` on it.'
+          },
           canWriteOnSite: {
             type: 'boolean',
             description:
@@ -431,7 +456,7 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
           canSuggestEdits: {
             type: 'boolean',
             description:
-              'An enabled approval rule covers this page and names a group the requester is in, and the page allows contributions.'
+              'The page allows contributions, and either an enabled approval rule covers it and names a group the requester is in, or it is managed and the requester holds `write:pages` on it without being a publisher there.'
           },
           hasOpenSuggestion: {
             type: 'boolean',
@@ -706,6 +731,20 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       'Who a page is owned by. `creator` means the user who created it, and is what a page with no owners is; otherwise one of the two lists names the owners and the other is empty.',
     properties: {
       mode: { type: 'string', enum: ['creator', 'users', 'groups'] },
+      users: { type: 'array', items: { $ref: 'UserLookup#' } },
+      groups: { type: 'array', items: { $ref: 'GroupLookup#' } }
+    }
+  })
+
+  /**
+   * PAGE MANAGERS - Who publishes directly on a managed page
+   */
+  app.addSchema({
+    $id: 'PageManagers',
+    type: 'object',
+    description:
+      'The users and groups that manage a page, ordered by name. A group stands for every one of its members at the time of each check. A user whose account is disabled is left out.',
+    properties: {
       users: { type: 'array', items: { $ref: 'UserLookup#' } },
       groups: { type: 'array', items: { $ref: 'GroupLookup#' } }
     }

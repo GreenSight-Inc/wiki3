@@ -1263,6 +1263,14 @@ export const pages = pgTable(
      */
     isEditLocked: boolean().notNull().default(false),
     /**
+     * Whether the page is managed: only a publisher (`write:pages` plus a row in `pageManagers` or
+     * `manage:pages` on the page) saves it directly, and everybody else who can edit it sends a
+     * suggestion. Set and cleared only by `PUT …/managers` (`models/pageManagers.ts`).
+     *
+     * Not page content, like the edit lock: no version records it and a restore never changes it.
+     */
+    isManaged: boolean().notNull().default(false),
+    /**
      * Whether the page is a template: offered by the New Page menu's From Template dialog, and the only
      * kind of page a `/_create?template=` link may start a page from. Set and cleared only by an author
      * holding `manage:pages` on the page, with the page save; any other author's value is ignored
@@ -1577,6 +1585,25 @@ export const pageEditSubmissions = pgTable(
   ]
 )
 
+// PAGE EDIT SUBMISSION PROPS ----------
+/**
+ * The property changes a suggestion on a managed page carries beside its text: a new title, a new
+ * description, a new tag set. A null field changes nothing, and a suggestion that changes no property
+ * has no row.
+ *
+ * A side table owned by the GreenSight fork rather than columns on `pageEditSubmissions`, which
+ * upstream owns: a later upstream migration of that table then meets nothing of the fork's. Keyed on
+ * the suggestion, so accepting, declining, withdrawing or deleting the page removes it by the cascade.
+ */
+export const pageEditSubmissionProps = pgTable('pageEditSubmissionProps', {
+  submissionId: uuid()
+    .primaryKey()
+    .references(() => pageEditSubmissions.id, { onDelete: 'cascade' }),
+  title: varchar({ length: 255 }),
+  description: varchar({ length: 255 }),
+  tags: text().array()
+})
+
 // PAGE WATCHING -----------------------
 /**
  * A page somebody asked to be told about, one row per person per page.
@@ -1701,6 +1728,34 @@ export const pageSignOffApprovers = pgTable(
       'pageSignOffApprovers_approver_check',
       sql`num_nonnulls(${table.userId}, ${table.groupId}) = 1`
     )
+  ]
+)
+
+// PAGE MANAGERS -----------------------
+/**
+ * Who manages a page: users and groups, mixed on one page, as for `pageSignOffApprovers`. A group
+ * stands for every one of its members at the time of each check, so no membership is copied here.
+ *
+ * Kept apart from `pages.isManaged`, so turning the switch off keeps the list for a later switch on.
+ * Not page content, for the reason `pageOwners` is a table: `pageHistory` copies the page row into
+ * every version, and a change of managers is not a version.
+ */
+export const pageManagers = pgTable(
+  'pageManagers',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    pageId: uuid()
+      .notNull()
+      .references(() => pages.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'cascade' }),
+    groupId: uuid().references(() => groups.id, { onDelete: 'cascade' })
+  },
+  (table) => [
+    uniqueIndex('pageManagers_page_user_idx').on(table.pageId, table.userId),
+    uniqueIndex('pageManagers_page_group_idx').on(table.pageId, table.groupId),
+    index('pageManagers_userId_idx').on(table.userId),
+    index('pageManagers_groupId_idx').on(table.groupId),
+    check('pageManagers_manager_check', sql`num_nonnulls(${table.userId}, ${table.groupId}) = 1`)
   ]
 )
 

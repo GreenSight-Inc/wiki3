@@ -1365,12 +1365,16 @@ async function processContent(newContent) {
  * Nothing is uploaded here. Each one becomes a pending asset held against a `blob:` URL that the
  * source points at, and `UploadPendingAssetsDialog` sends them on save and rewrites those URLs.
  *
- * Except while suggesting an edit, where files are refused outright: a pending asset is uploaded when
- * the page is SAVED, and submitting a suggestion is not a save. See the same guard in
- * `EditorMarkdown.vue`, which explains why it is said out loud rather than returned from silently.
+ * While suggesting an edit, only from a signed-in author holding `write:assets` here, whose files go
+ * up with the submit. See the same guard in `EditorMarkdown.vue`, which explains why a refusal is said
+ * out loud rather than returned from silently.
  */
 function insertFilesAsAssets(files) {
-  if (editorStore.mode === 'suggest') {
+  // -> Uploaded with the submit, as with a save, for a signed-in author who may upload here
+  if (
+    editorStore.mode === 'suggest' &&
+    !(userStore.authenticated && userStore.pagePermissions.includes('write:assets'))
+  ) {
     notify({
       type: 'warning',
       message: t('editor.pendingAssetsNotInSuggestions')

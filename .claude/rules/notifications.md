@@ -80,6 +80,12 @@ it is; what follows is what is easy to get wrong.
   current approvers, emitted by `pageSignOff.versionRecorded` only for a live page) and
   `signOffChangesRequested` (`page:signOffChanges`, to the version's author and the page owners). See
   [Page sign-off](./page-sign-off.md).
+- **`reviewRequested` reaches the managers of a managed page** as well as the reviewer groups of the
+  covering rules: `reviewersOf` runs one keyset over a union, with no early return on an empty rule
+  set. **`suggestionReviewed`** (`submission:approve` and `submission:reject`, origin `user`) tells
+  the account that suggested an edit, carried as `data.submissionAuthorId`, that it was accepted or
+  declined, with the decline comment as the excerpt. A guest suggestion tells nobody. Emitted by
+  `approvals.approveSubmission` and `rejectSubmission`. See [Managed pages](./managed-pages.md).
 - **A change summary rides on `data.versionId`, `data.fromVersionId` and `data.canCompare`**, in the
   mail (a stats line and a compare link) and the inbox (the link alone). The fan-out writes the three
   only for a recipient who holds every permission of the category's `holds` (`read:history` on

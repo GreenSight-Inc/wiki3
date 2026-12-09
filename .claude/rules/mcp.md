@@ -48,6 +48,8 @@ The wiki as a Model Context Protocol server at `/_mcp`, so that an AI assistant 
 - **Page writes need the Puppeteer extension** and answer unavailable without it, and
   `update_page` refuses a page with an open collaboration room on this instance — an editor's next
   save would silently overwrite the agent's change.
+  `update_page` also refuses a managed page the token's owner cannot publish to, pointing the agent
+  at `suggest_edit` (see [Managed pages](./managed-pages.md)).
 - **OAuth 2.1 is how the remote connectors sign in** (`controllers/oauth.ts`, `models/oauth.ts`,
   consent at `/_authorize`). A grant is a `personalTokens` row with a `clientId`: listed and deleted
   like any token, but its hour-long access tokens are accepted on `/_mcp` alone (the bearer hook

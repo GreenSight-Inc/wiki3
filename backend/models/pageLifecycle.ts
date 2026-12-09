@@ -501,6 +501,13 @@ class PageLifecycle {
                 skip('Tags not applied: the page is locked against edits.')
                 break
               }
+              // -> Likewise a managed page its author cannot publish to, which `updatePage` would refuse
+              if (!(await WIKI.models.pageManagers.mayPublish(page, actors.page))) {
+                skip(
+                  'Tags not applied: the page is managed and the rule author cannot publish to it.'
+                )
+                break
+              }
               // -> Asked again now, not only when the rule was saved: the author may have lost it since
               if (!mayAt('write:tags', page) || !mayAt('write:tags', { ...page, tags })) {
                 skip('Tags not applied: the author may no longer change tags here.')

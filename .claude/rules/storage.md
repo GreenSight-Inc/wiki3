@@ -197,7 +197,8 @@ Everything else follows from that:
   `storage.isImporting()`: the file on the target has already changed, and refusing it would only
   leave the wiki and the target disagreeing. An edited page stays locked, since no save writes
   `isEditLocked`, and a deleted one goes. Another reason the scope above has to wrap everything a
-  module does to the wiki: outside it, a pull meets the lock and is refused.
+  module does to the wiki: outside it, a pull meets the lock and is refused. The managed check
+  (`pageManagers.assertMayPublish`) lets an import through the same way, and the page stays managed.
 - **On import a file is a page if its extension is reserved, or if it declares an `editor`** in its
   front matter. A text page is front matter plus the source; a **JSON** page — a redirection today —
   is one JSON document with the metadata at its top level and the source under `content`.

@@ -1288,6 +1288,20 @@ async function routes(app: FastifyInstance) {
           'You are not allowed to delete this folder: you may not delete everything it contains.'
         )
       }
+      // -> And only a publisher deletes a managed page, so one the caller cannot change refuses all
+      const branchPageIds = (await WIKI.models.tree.getBranch(existing))
+        .filter((entry) => entry.type === 'page')
+        .map((entry) => entry.id)
+      const unpublishable = await WIKI.models.pageManagers.unpublishableIn(
+        req.params.siteId,
+        branchPageIds,
+        actor
+      )
+      if (unpublishable.length > 0) {
+        return reply.forbidden(
+          'You are not allowed to delete this folder: it holds a managed page you cannot change.'
+        )
+      }
       const removed = await WIKI.models.tree.deleteFolder(req.params.folderId)
       // -> The tree entries are gone; these are the rows behind them, which is where a page and an
       //    asset actually live

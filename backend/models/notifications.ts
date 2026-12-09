@@ -181,8 +181,9 @@ class Notifications {
    * for from this origin — a git pull's `page:create`, say — or whose every category is in a section
    * the administrator has switched off, rather than writing it to throw away.
    *
-   * @param watchersOf For a page about to be deleted: capture its watchers into the event now,
-   *                   because the watch rows go with the page
+   * @param watchersOf For a page about to be deleted: capture its watchers into the event now —
+   *                   personal, assigned, and the members of assigned groups — because the watch
+   *                   rows go with the page
    */
   async emit(
     kind: NotificationEventKind,
@@ -234,8 +235,19 @@ class Notifications {
         actorId,
         data: data.page ? this.withLiveState(data, data.page.id) : data,
         // -> In the same statement, so the ids never pass through here
+        //    Assigned groups are expanded to their members as they stand at the deletion, the last
+        //    moment the rows exist
         ...(watchersOf && {
-          recipients: sql`ARRAY(SELECT "userId" FROM "pageWatching" WHERE "pageId" = ${watchersOf})`
+          recipients: sql`ARRAY(
+            SELECT "userId" FROM "pageWatching" WHERE "pageId" = ${watchersOf}
+            UNION
+            SELECT "userId" FROM "pageAssignedWatchers"
+            WHERE "pageId" = ${watchersOf} AND "userId" IS NOT NULL
+            UNION
+            SELECT ug."userId" FROM "pageAssignedWatchers" a
+            JOIN "userGroups" ug ON ug."groupId" = a."groupId"
+            WHERE a."pageId" = ${watchersOf}
+          )`
         })
       })
       this.requestDispatch()

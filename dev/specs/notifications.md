@@ -161,6 +161,11 @@ cannot get any of them wrong.
 | `pageCreated` | `page:create` | users who opted in | `read:pages` | ✗ ✗ | `pageCreated:<pageId>` | user |
 | `pageDeleted` | `page:delete` | users who opted in | `read:pages`, against the page as it was | ✗ ✗ | `pageDeleted:<pageId>` | user |
 
+**Who "the page's watchers" are.** Three sources, each person once: those who watch the page for
+themselves (`pageWatching`), the users a page manager assigned to it, and every current member of a
+group assigned to it (`pageAssignedWatchers`, set with `PUT …/watchers`, which takes `manage:pages`).
+Group membership is read when the notification goes out, never copied when the group is assigned.
+
 **`watchedPage` variants.** `edited`, `moved` (path or locale changed, which is what `page:rename`
 is), `published`, `unpublished`, `scheduled` (the publish window was set or changed), and `deleted`.
 A publish-state change is a variant of an edit, worked out by comparing the old and new
@@ -309,8 +314,19 @@ and captures the watchers in the same statement:
 
 ```sql
 INSERT INTO "notificationEvents" (…, "recipients")
-VALUES (…, ARRAY(SELECT "userId" FROM "pageWatching" WHERE "pageId" = $1))
+VALUES (…, ARRAY(
+  SELECT "userId" FROM "pageWatching" WHERE "pageId" = $1
+  UNION
+  SELECT "userId" FROM "pageAssignedWatchers" WHERE "pageId" = $1 AND "userId" IS NOT NULL
+  UNION
+  SELECT ug."userId" FROM "pageAssignedWatchers" a
+  JOIN "userGroups" ug ON ug."groupId" = a."groupId"
+  WHERE a."pageId" = $1
+))
 ```
+
+`pageAssignedWatchers` cascades from the page too, so the assigned users and the members of the
+assigned groups are captured here as well, as the groups stand at the moment of the deletion.
 
 The IDs never pass through Node, and the row is written whether or not the delete then succeeds. A
 delete that fails after this point (rare, since the page row is the last thing to go) leaves an
@@ -369,7 +385,8 @@ worker runs and a comment's caller does not have the page's publish window to ha
 
 `recipients()` yields IDs in batches of 1,000, using keyset pagination on `userId`:
 
-- **Watchers**: `pageWatching` by `pageId`, or `notificationEvents.recipients` for a deletion.
+- **Watchers**: the `UNION` of `pageWatching`, the assigned users and the members of the assigned
+  groups in `pageAssignedWatchers`, by `pageId`, or `notificationEvents.recipients` for a deletion.
 - **Opted in**: `userNotificationPrefs` where `category = $1 AND enabled`, on its partial index. The
   users table is never scanned.
 - **Reviewers**: `userGroups` where `groupId = ANY($reviewerGroups)`.

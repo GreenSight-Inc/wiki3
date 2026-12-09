@@ -1,6 +1,24 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
-import { pageWatching as watchingTable, pages as pagesTable } from '../db/schema.ts'
+import {
+  groups as groupsTable,
+  pageAssignedWatchers as assignedTable,
+  pageWatching as watchingTable,
+  pages as pagesTable,
+  users as usersTable
+} from '../db/schema.ts'
+import { CustomError } from '../helpers/common.ts'
 import { liveCondition } from '../helpers/publishing.ts'
+import type { GroupLookup } from './groups.ts'
+import type { UserLookup } from './users.ts'
+
+/** The most watchers, users and groups together, a page manager may assign to one page. */
+export const MAX_PAGE_ASSIGNED_WATCHERS = 50
+
+/** The users and groups assigned to watch a page, as the properties panel draws them. */
+export interface PageAssignedWatchers {
+  users: UserLookup[]
+  groups: GroupLookup[]
+}
 
 /** A watched page, as the inbox lists it. */
 export interface WatchedPage {
@@ -105,6 +123,110 @@ class PageWatching {
       .where(and(eq(watchingTable.userId, userId), eq(watchingTable.siteId, siteId)))
       .orderBy(desc(watchingTable.createdAt))
     return rows as WatchedPageRow[]
+  }
+
+  /**
+   * The users and groups a page manager assigned to watch a page, with what a picker shows of each.
+   *
+   * A user who can no longer be offered (an account since disabled) is left out, as
+   * `pageSignOff.settingsOf` leaves one out. The row stays, so the user is back if the account is.
+   */
+  async assignedOf(pageId: string): Promise<PageAssignedWatchers> {
+    const rows = await WIKI.db
+      .select({
+        userId: usersTable.id,
+        userName: usersTable.name,
+        userHandle: usersTable.handle,
+        userHasAvatar: usersTable.hasAvatar,
+        groupId: groupsTable.id,
+        groupName: groupsTable.name
+      })
+      .from(assignedTable)
+      .leftJoin(
+        usersTable,
+        and(
+          eq(usersTable.id, assignedTable.userId),
+          eq(usersTable.isActive, true),
+          eq(usersTable.isSystem, false)
+        )
+      )
+      .leftJoin(groupsTable, eq(groupsTable.id, assignedTable.groupId))
+      .where(eq(assignedTable.pageId, pageId))
+      .orderBy(sql`coalesce(${usersTable.name}, ${groupsTable.name})`)
+
+    const users: UserLookup[] = []
+    const groups: GroupLookup[] = []
+    for (const row of rows) {
+      if (row.userId) {
+        users.push({
+          id: row.userId,
+          name: row.userName ?? '',
+          handle: row.userHandle ?? '',
+          hasAvatar: row.userHasAvatar ?? false
+        })
+      } else if (row.groupId) {
+        groups.push({ id: row.groupId, name: row.groupName ?? '' })
+      }
+    }
+    return { users, groups }
+  }
+
+  /**
+   * Replace the users and groups assigned to watch a page, in one transaction.
+   *
+   * Each id has to be somebody `users.lookup` or `groups.lookup` would offer, so a watcher is never a
+   * disabled account, a system account or the guests group. Only the assigned rows are replaced: a
+   * watch somebody set for themselves in `pageWatching` is never touched.
+   *
+   * Says nothing about whether the CALLER may assign these watchers: that is the route's question.
+   */
+  async setAssigned(
+    pageId: string,
+    { users, groups }: { users: string[]; groups: string[] }
+  ): Promise<PageAssignedWatchers> {
+    const userIds = [...new Set(users)]
+    const groupIds = [...new Set(groups)]
+    if (userIds.length + groupIds.length > MAX_PAGE_ASSIGNED_WATCHERS) {
+      throw new CustomError(
+        'pageWatchersTooMany',
+        `A page can have at most ${MAX_PAGE_ASSIGNED_WATCHERS} watchers.`
+      )
+    }
+    const invalid = new CustomError(
+      'pageWatcherInvalid',
+      'Every watcher must be an active user or a group other than Guests.'
+    )
+    if (userIds.length > 0) {
+      const found = await WIKI.models.users.lookup({ ids: userIds, limit: userIds.length })
+      if (found.length !== userIds.length) {
+        throw invalid
+      }
+    }
+    if (groupIds.length > 0) {
+      const found = await WIKI.models.groups.lookup({ ids: groupIds, limit: groupIds.length })
+      if (found.length !== groupIds.length) {
+        throw invalid
+      }
+    }
+
+    await WIKI.db.transaction(async (tx) => {
+      // -> Two saves of the same page's watchers at once would otherwise both delete, then both
+      //    insert and collide on the unique index; the page row is what they queue on
+      await tx
+        .select({ id: pagesTable.id })
+        .from(pagesTable)
+        .where(eq(pagesTable.id, pageId))
+        .for('update')
+      await tx.delete(assignedTable).where(eq(assignedTable.pageId, pageId))
+      const rows = [
+        ...userIds.map((userId) => ({ pageId, userId })),
+        ...groupIds.map((groupId) => ({ pageId, groupId }))
+      ]
+      if (rows.length > 0) {
+        await tx.insert(assignedTable).values(rows)
+      }
+    })
+    return this.assignedOf(pageId)
   }
 }
 

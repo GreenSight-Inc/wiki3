@@ -371,6 +371,91 @@
           </template>
         </w-form>
       </w-card-section>
+      <w-card-section id="refCardWatchers" v-if="showWatchersSection">
+        <div class="w-section-header">{{ t('editor.props.watchers') }}</div>
+        <w-form class="gap-4">
+          <div class="text-caption">{{ t('editor.props.watchersHint') }}</div>
+          <template v-if="mayManagePage">
+            <w-select
+              v-if="mayListUsers"
+              :model-value="watchers.users"
+              :options="state.userOptions"
+              :label="t(`editor.props.watchersUsers`)"
+              :no-options-label="t(`editor.props.ownersNoResults`)"
+              :loading="state.ownerLookups > 0"
+              option-value="id"
+              option-label="name"
+              multiple
+              use-input
+              use-chips
+              remote-filter
+              outlined
+              dense
+              @filter="lookupUsers"
+              @update:model-value="updateWatcherUsers" />
+            <!-- -> Without a lookup rung nobody can be added, but a watcher can still be removed -->
+            <template v-else>
+              <div class="text-caption text-black/54 dark:text-white/60">
+                {{ t('editor.props.watchersNoListUsers') }}
+              </div>
+              <div v-if="watchers.users.length > 0" class="flex flex-wrap gap-1">
+                <w-chip
+                  v-for="usr of watchers.users"
+                  :key="usr.id"
+                  :label="usr.name"
+                  :remove-label="t('editor.props.watchersRemove', { name: usr.name })"
+                  size="sm"
+                  removable
+                  @remove="removeWatcherUser(usr.id)" />
+              </div>
+            </template>
+            <w-select
+              v-if="mayListGroups"
+              :model-value="watchers.groups"
+              :options="state.groupOptions"
+              :label="t(`editor.props.watchersGroups`)"
+              :no-options-label="t(`editor.props.ownersNoResults`)"
+              :loading="state.ownerLookups > 0"
+              option-value="id"
+              option-label="name"
+              multiple
+              use-input
+              use-chips
+              remote-filter
+              outlined
+              dense
+              @filter="lookupGroups"
+              @update:model-value="updateWatcherGroups" />
+            <template v-else>
+              <div class="text-caption text-black/54 dark:text-white/60">
+                {{ t('editor.props.watchersNoListGroups') }}
+              </div>
+              <div v-if="watchers.groups.length > 0" class="flex flex-wrap gap-1">
+                <w-chip
+                  v-for="grp of watchers.groups"
+                  :key="grp.id"
+                  :label="grp.name"
+                  :remove-label="t('editor.props.watchersRemove', { name: grp.name })"
+                  size="sm"
+                  removable
+                  @remove="removeWatcherGroup(grp.id)" />
+              </div>
+            </template>
+          </template>
+          <!-- -> Who is assigned is a writer's to know, and a manager's to change -->
+          <template v-else>
+            <div
+              v-if="watchers.users.length + watchers.groups.length > 0"
+              class="flex flex-wrap gap-1">
+              <w-chip v-for="usr of watchers.users" :key="usr.id" :label="usr.name" size="sm" />
+              <w-chip v-for="grp of watchers.groups" :key="grp.id" :label="grp.name" size="sm" />
+            </div>
+            <div class="text-caption text-black/54 dark:text-white/60">
+              {{ t('editor.props.watchersReadOnly') }}
+            </div>
+          </template>
+        </w-form>
+      </w-card-section>
       <w-card-section class="alt-card" id="refCardPublishState">
         <div class="w-section-header">{{ t('editor.props.publishState') }}</div>
         <w-form class="gap-4">
@@ -868,6 +953,22 @@ const showSignOffSection = computed(
 const signOff = computed(
   () => editorStore.signOff ?? pageStore.signOffSettings ?? { mode: 'off', users: [], groups: [] }
 )
+
+/*
+  The assigned watchers as this panel has them: the pending edit, else what the server last said.
+  Changed only with `manage:pages` here, which is what `PUT …/watchers` checks; read-only for a
+  writer, and not shown to anybody else, nor in suggest mode. `pageStore.watchers` is null for a
+  reader the server does not tell.
+*/
+const showWatchersSection = computed(
+  () =>
+    editorStore.mode !== 'suggest' &&
+    (mayManagePage.value || mayWritePage.value) &&
+    pageStore.watchers !== null
+)
+const watchers = computed(
+  () => editorStore.watchers ?? pageStore.watchers ?? { users: [], groups: [] }
+)
 const signOffModeLabels = {
   off: 'editor.props.signOffModeOff',
   review: 'editor.props.signOffModeReview',
@@ -938,6 +1039,12 @@ const quickaccess = computed(() =>
       icon: 'la:clipboard-check',
       label: t('editor.props.signOff'),
       shown: showSignOffSection.value
+    },
+    {
+      key: 'refCardWatchers',
+      icon: 'la:bell',
+      label: t('editor.props.watchers'),
+      shown: showWatchersSection.value
     },
     { key: 'refCardPublishState', icon: 'la:power-off', label: t('editor.props.publishState') },
     { key: 'refCardRelations', icon: 'la:sun', label: t('editor.props.relations') },
@@ -1037,6 +1144,38 @@ function removeSignOffGroup(id) {
 }
 function sameSignOff(a, b) {
   if (!b || a.mode !== b.mode) {
+    return false
+  }
+  const ids = (list) =>
+    list
+      .map((item) => item.id)
+      .sort()
+      .join()
+  return ids(a.users) === ids(b.users) && ids(a.groups) === ids(b.groups)
+}
+
+/**
+ * Change the assigned watchers, as a pending edit beside the page -- see `editorStore.watchers`. Back
+ * to nothing pending once it matches what is stored again. Saving it records no version.
+ */
+function updateWatchers(patch) {
+  const next = { ...watchers.value, ...patch }
+  editorStore.watchers = sameWatchers(next, pageStore.watchers) ? null : next
+}
+function updateWatcherUsers(users) {
+  updateWatchers({ users })
+}
+function updateWatcherGroups(groups) {
+  updateWatchers({ groups })
+}
+function removeWatcherUser(id) {
+  updateWatchers({ users: watchers.value.users.filter((usr) => usr.id !== id) })
+}
+function removeWatcherGroup(id) {
+  updateWatchers({ groups: watchers.value.groups.filter((grp) => grp.id !== id) })
+}
+function sameWatchers(a, b) {
+  if (!b) {
     return false
   }
   const ids = (list) =>

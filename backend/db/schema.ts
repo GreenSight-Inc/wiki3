@@ -1601,6 +1601,38 @@ export const pageWatching = pgTable(
   ]
 )
 
+// PAGE ASSIGNED WATCHERS --------------
+/**
+ * Who a page manager named as watchers of a page: users and groups, mixed on one page, as for
+ * `pageSignOffApprovers`. A group stands for every one of its members at the time a notification goes
+ * out, so no membership is copied here.
+ *
+ * Kept apart from `pageWatching`, which is each person's own watch: replacing this list never touches
+ * a watch somebody set for themselves. Not page content, for the reason `pageOwners` is a table.
+ */
+export const pageAssignedWatchers = pgTable(
+  'pageAssignedWatchers',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    createdAt: timestamp().notNull().defaultNow(),
+    pageId: uuid()
+      .notNull()
+      .references(() => pages.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'cascade' }),
+    groupId: uuid().references(() => groups.id, { onDelete: 'cascade' })
+  },
+  (table) => [
+    uniqueIndex('pageAssignedWatchers_page_user_idx').on(table.pageId, table.userId),
+    uniqueIndex('pageAssignedWatchers_page_group_idx').on(table.pageId, table.groupId),
+    index('pageAssignedWatchers_userId_idx').on(table.userId),
+    index('pageAssignedWatchers_groupId_idx').on(table.groupId),
+    check(
+      'pageAssignedWatchers_watcher_check',
+      sql`num_nonnulls(${table.userId}, ${table.groupId}) = 1`
+    )
+  ]
+)
+
 // PAGE OWNERS -------------------------
 /**
  * Who answers for a page: some users, or some groups — never a mix of the two, which

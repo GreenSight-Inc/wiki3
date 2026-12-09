@@ -1234,7 +1234,8 @@ async function routes(app: FastifyInstance) {
         ownership,
         lifecycleRules,
         canMarkReviewed,
-        signOff
+        signOff,
+        watchers
       ] = await Promise.all([
         WIKI.models.approvals.pageViewerState(req, req.params.siteId, {
           id: page.id,
@@ -1301,7 +1302,14 @@ async function routes(app: FastifyInstance) {
                 mayManage: mayOnPage(req, 'manage:pages', page)
               },
               { summary: true }
-            )
+            ),
+        /*
+          Who is assigned to watch it, for the properties panel: readable by whoever may edit the
+          page, changeable by whoever may manage it (`PUT …/watchers`).
+        */
+        mayWrite || mayOnPage(req, 'manage:pages', page)
+          ? WIKI.models.pageWatching.assignedOf(page.id)
+          : null
       ])
       const blog = listing?.kind === 'blog' ? listing.blog : null
       const { ratings, ...pageFields } = page
@@ -1348,6 +1356,7 @@ async function routes(app: FastifyInstance) {
             : null,
         ownership,
         signOff,
+        watchers,
         lifecycleRules,
         viewer: {
           canMarkReviewed,

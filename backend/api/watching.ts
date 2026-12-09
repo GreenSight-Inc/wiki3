@@ -1,5 +1,7 @@
 import { omit } from 'es-toolkit/object'
 import { audit } from '../helpers/audit.ts'
+import { LIST_GROUPS_PERMISSIONS, LIST_USERS_PERMISSIONS } from '../models/groups.ts'
+import { MAX_PAGE_ASSIGNED_WATCHERS } from '../models/pageWatching.ts'
 import {
   actorFrom,
   mayKnowOfPage,
@@ -168,6 +170,112 @@ async function routes(app: FastifyInstance) {
       })
 
       return { ok: true, isWatching: false }
+    }
+  )
+
+  /**
+   * SET THE ASSIGNED WATCHERS OF A PAGE
+   */
+  app.put<{
+    Params: { siteId: string; pageId: string }
+    Body: { users?: string[]; groups?: string[] }
+  }>(
+    '/sites/:siteId/pages/:pageId/watchers',
+    {
+      // -> Changes something about the page for other people, so the scope of ownership and sign-off
+      config: {
+        scope: 'pages'
+      },
+      /*
+        No route-level `permissions`: who may assign watchers is whoever may manage the page, which is
+        a page rule and not something the group-wide list that hook reads can answer.
+      */
+      schema: {
+        summary: 'Set the assigned watchers of a page',
+        description:
+          'Replaces the users and groups assigned to watch a page, together at most 50. A group stands for every one of its members at the time a notification goes out. Personal watches, set with `PUT …/watch`, are never touched.\n\nNeeds `read:pages` and `manage:pages` on the page; a page that is not live is answered as missing to whoever may not edit it. Naming a user who is not a watcher yet needs `list:users` (or `read:users`, `write:users`, `manage:users`) as well, and naming a new group `list:groups` (or `read:groups`, `write:groups`, `manage:groups`). Keeping or removing a watcher needs neither.\n\nA watcher must be an active user, or a group other than Guests. Refused with 423 while the page is locked against edits. Records no page version.',
+        tags: ['Pages'],
+        params: pageParams,
+        body: {
+          type: 'object',
+          properties: {
+            users: {
+              type: 'array',
+              maxItems: MAX_PAGE_ASSIGNED_WATCHERS,
+              items: { type: 'string', format: 'uuid' }
+            },
+            groups: {
+              type: 'array',
+              maxItems: MAX_PAGE_ASSIGNED_WATCHERS,
+              items: { type: 'string', format: 'uuid' }
+            }
+          }
+        },
+        response: {
+          200: {
+            description: 'The assigned watchers of the page as they now stand',
+            type: 'object',
+            properties: {
+              ok: { type: 'boolean' },
+              watchers: { $ref: 'PageAssignedWatchers#' }
+            }
+          }
+        }
+      }
+    },
+    async (req, reply) => {
+      const actor = actorFrom(req)
+      if (!actor) {
+        return reply.unauthorized(userRequired(req, 'Changing the watchers of a page'))
+      }
+      const page = await loadWatchablePage(req, req.params.siteId, req.params.pageId)
+      if (!page) {
+        return reply.notFound('This page does not exist.')
+      }
+      if (!mayOnPage(req, 'manage:pages', page)) {
+        return reply.forbidden('You are not allowed to manage this page.')
+      }
+      // -> Who watches it is among its properties, which a lock holds as it holds the page itself
+      WIKI.models.pages.assertEditable(page)
+
+      const users = [...new Set(req.body?.users ?? [])]
+      const groups = [...new Set(req.body?.groups ?? [])]
+      if (users.length + groups.length > MAX_PAGE_ASSIGNED_WATCHERS) {
+        return reply.badRequest(`A page can have at most ${MAX_PAGE_ASSIGNED_WATCHERS} watchers.`)
+      }
+      /*
+        Naming somebody takes being able to find them. Compared against the watchers the page has,
+        per kind, so that somebody who cannot look users up can still keep or remove the ones there.
+      */
+      const current = await WIKI.models.pageWatching.assignedOf(page.id)
+      const mayList = (needed: string[]) =>
+        ['manage:system', ...needed].some((permission) => actor.permissions.includes(permission))
+      const heldUsers = new Set(current.users.map((user) => user.id))
+      const heldGroups = new Set(current.groups.map((group) => group.id))
+      if (users.some((id) => !heldUsers.has(id)) && !mayList(LIST_USERS_PERMISSIONS)) {
+        return reply.forbidden(
+          'You are not allowed to look up users, so you cannot add them as watchers.'
+        )
+      }
+      if (groups.some((id) => !heldGroups.has(id)) && !mayList(LIST_GROUPS_PERMISSIONS)) {
+        return reply.forbidden(
+          'You are not allowed to look up groups, so you cannot add them as watchers.'
+        )
+      }
+
+      const watchers = await WIKI.models.pageWatching.setAssigned(page.id, { users, groups })
+
+      // -> Counts, never names or members: `meta` carries identity, not content
+      await audit(req, 'page', 'updatePageWatchers', {
+        pageId: page.id,
+        siteId: req.params.siteId,
+        locale: page.locale,
+        path: page.path,
+        users: watchers.users.length,
+        groups: watchers.groups.length
+      })
+
+      return { ok: true, watchers }
     }
   )
 

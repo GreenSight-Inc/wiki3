@@ -386,6 +386,11 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         description:
           'Where the page’s sign-off stands, for the header badge: the counts, whether the current version is approved, and the requester’s own part. Never who the approvers are, which `GET …/sign-off` answers. Null while sign-off is off. Present when a page is fetched on its own. Not page content: changed with `PUT …/sign-off`, and no version records it.'
       },
+      watchers: {
+        anyOf: [{ type: 'null' }, { $ref: 'PageAssignedWatchers#' }],
+        description:
+          'The users and groups assigned to watch the page. Only for a requester holding `write:pages` or `manage:pages` on it; null for anybody else. Present when a page is fetched on its own. Not page content: changed with `PUT …/watchers`, which takes `manage:pages`, and no version records it. Personal watches are not listed here: `isWatching` is the requester’s own.'
+      },
       viewer: {
         type: 'object',
         description:
@@ -685,6 +690,20 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
       'Who a page is owned by. `creator` means the user who created it, and is what a page with no owners is; otherwise one of the two lists names the owners and the other is empty.',
     properties: {
       mode: { type: 'string', enum: ['creator', 'users', 'groups'] },
+      users: { type: 'array', items: { $ref: 'UserLookup#' } },
+      groups: { type: 'array', items: { $ref: 'GroupLookup#' } }
+    }
+  })
+
+  /**
+   * PAGE ASSIGNED WATCHERS - Who a page manager named as watchers of a page
+   */
+  app.addSchema({
+    $id: 'PageAssignedWatchers',
+    type: 'object',
+    description:
+      'The users and groups assigned to watch a page, each ordered by name. A group stands for every one of its members at the time a notification goes out. A user whose account is disabled is left out.',
+    properties: {
       users: { type: 'array', items: { $ref: 'UserLookup#' } },
       groups: { type: 'array', items: { $ref: 'GroupLookup#' } }
     }

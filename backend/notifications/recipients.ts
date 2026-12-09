@@ -1,7 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm'
 import {
   approvalRules as approvalRulesTable,
-  pageWatching as watchingTable,
   userGroups as userGroupsTable,
   userNotificationPrefs as prefsTable,
   users as usersTable
@@ -53,7 +52,9 @@ async function* fromList(ids: Iterable<string>, after: string | null): AsyncIter
 }
 
 /**
- * Everybody watching the page an event is about.
+ * Everybody watching the page an event is about: those who watch it for themselves
+ * (`pageWatching`), the users a page manager assigned to it, and every member of the groups assigned
+ * to it (`pageAssignedWatchers`), membership read now. Each person once, however many ways they watch.
  *
  * For a deletion that is the list the event was written with: the watch rows were removed with the
  * page, so the outbox row is the only place they still exist.
@@ -70,17 +71,23 @@ export function watchersOf(
     return fromList([], after)
   }
   return keyset(after, async (cursor, limit) => {
-    const rows = await WIKI.db
-      .select({ userId: watchingTable.userId })
-      .from(watchingTable)
-      .where(
-        cursor
-          ? and(eq(watchingTable.pageId, pageId), gt(watchingTable.userId, cursor))
-          : eq(watchingTable.pageId, pageId)
-      )
-      .orderBy(asc(watchingTable.userId))
-      .limit(limit)
-    return rows.map((row) => row.userId)
+    // -> UNION, not UNION ALL: the keyset needs each id once, and so does the fan-out's upsert
+    const result = await WIKI.db.execute(sql`
+      SELECT id FROM (
+        SELECT "userId" AS id FROM "pageWatching" WHERE "pageId" = ${pageId}
+        UNION
+        SELECT a."userId" AS id FROM "pageAssignedWatchers" a
+        WHERE a."pageId" = ${pageId} AND a."userId" IS NOT NULL
+        UNION
+        SELECT ug."userId" AS id FROM "pageAssignedWatchers" a
+        JOIN "userGroups" ug ON ug."groupId" = a."groupId"
+        WHERE a."pageId" = ${pageId}
+      ) audience
+      ${cursor ? sql`WHERE id > ${cursor}::uuid` : sql``}
+      ORDER BY id
+      LIMIT ${limit}
+    `)
+    return (result.rows as { id: string }[]).map((row) => row.id)
   })
 }
 

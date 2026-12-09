@@ -52,6 +52,7 @@ export const AUDIT_ACTIONS = {
     'unlockPageEdits',
     'watchPage',
     'unwatchPage',
+    'updatePageWatchers',
     'ratePage',
     'unratePage',
     'setFeedbackStatus',

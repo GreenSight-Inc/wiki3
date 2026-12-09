@@ -3,6 +3,8 @@ paths:
   - "backend/notifications/**"
   - "backend/models/notifications.ts"
   - "backend/api/notifications.ts"
+  - "backend/api/watching.ts"
+  - "backend/models/pageWatching.ts"
   - "backend/tasks/workers/dispatch-notifications.ts"
   - "backend/tasks/workers/send-notification-mail.ts"
   - "backend/tasks/simple/purge-notifications.ts"
@@ -42,6 +44,12 @@ it is; what follows is what is easy to get wrong.
   fires: `watchedPage` fires for all of them, `pageCreated` / `pageDeleted` only for `user`.
 - **A deletion captures its watchers in the event**, before the page row goes and the watch rows with
   it (`watchersOf` on `emit`). Any new path that deletes page rows has to emit the same way first.
+- **A page's watchers are three sources, not one.** `watchersOf` reads each person's own watch
+  (`pageWatching`), the users a page manager assigned, and every current member of an assigned group
+  (`pageAssignedWatchers`), in one `UNION` that yields each id once. Membership is read when the
+  notification goes out. The deletion capture in `emit` uses the same union. Replacing the assigned
+  list (`PUT …/watchers`, `manage:pages`) never touches `pageWatching`, and the bell shows only the
+  personal watch.
 - **One unread entry per person per `groupKey`** (a partial unique index), so forty saves are one entry
   counting to forty, and a replayed event changes nothing (`lastEventId`).
 - **Email is a window, then quiet until read.** `emailAfter` is the only thing the drain looks at, and

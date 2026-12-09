@@ -64,6 +64,12 @@ export const useEditorStore = defineStore('editor', {
      */
     signOff: null,
     /**
+     * The page's assigned watchers as the properties panel has them, `{ users, groups }`, while that
+     * differs from `pageStore.watchers`; null when nothing about them is pending. Held here for the
+     * reason `ownership` is: saved on their own and in no version.
+     */
+    watchers: null,
+    /**
      * Whether the open editor holds its document and can take an edit from outside -- mounted, and
      * past the wait for a collaborative room. Until then a document put into it is overwritten: the
      * room's binding replaces whatever the editor was holding. Set by the editor itself, since only it
@@ -84,11 +90,12 @@ export const useEditorStore = defineStore('editor', {
         (state.lastSaveTimestamp && state.lastSaveTimestamp !== state.lastChangeTimestamp) ||
         state.ownership !== null ||
         state.lifecycleRules !== null ||
-        state.signOff !== null
+        state.signOff !== null ||
+        state.watchers !== null
       )
     },
     /**
-     * `hasPendingChanges` less the owners, the lifecycle rules and the sign-off: whether saving would have anything to say about the page
+     * `hasPendingChanges` less the owners, the lifecycle rules, the sign-off and the watchers: whether saving would have anything to say about the page
      * itself, and so record a version of it.
      */
     hasPendingPageChanges: (state) => {
@@ -147,7 +154,8 @@ export const useEditorStore = defineStore('editor', {
         lastSaveTimestamp: now,
         ownership: null,
         lifecycleRules: null,
-        signOff: null
+        signOff: null,
+        watchers: null
       })
     },
     /**

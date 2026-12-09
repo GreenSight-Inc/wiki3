@@ -198,6 +198,12 @@ export const usePageStore = defineStore('page', {
      * Like `ownership`, not a page field: edited as `editorStore.signOff`.
      */
     signOffSettings: null,
+    /**
+     * The users and groups assigned to watch the page, as the server last answered: `{ users, groups }`
+     * (see `PageAssignedWatchers` in the API), or null for a reader who may not edit the page and so is
+     * not told. Like `ownership`, not a page field: edited as `editorStore.watchers`.
+     */
+    watchers: null,
     /** What a lifecycle rule put over the article, `{ message, icon, ruleId, setAt }`, or null. */
     lifecycleBanner: null,
     /** Whether this reader may take the banner down, by marking the page reviewed. */
@@ -493,7 +499,8 @@ export const usePageStore = defineStore('page', {
             // -> An owner or rule change left pending was about the page that was in the store before
             ownership: null,
             lifecycleRules: null,
-            signOff: null
+            signOff: null,
+            watchers: null
           })
         })
       } catch (err) {
@@ -699,6 +706,7 @@ export const usePageStore = defineStore('page', {
           canMarkReviewed: false,
           signOff: null,
           signOffSettings: null,
+          watchers: null,
           notFound: true,
           // -> Not the previous page's: what the sidebar shows here is the folder's, or what a page here
           //    would inherit
@@ -946,6 +954,8 @@ export const usePageStore = defineStore('page', {
         // -> Off, as every page starts; never carried over by a copy
         signOff: null,
         signOffSettings: { mode: 'off', users: [], groups: [] },
+        // -> Nobody assigned, as every page starts; never carried over by a copy
+        watchers: { users: [], groups: [] },
         // -> Not the page this one was started from: a copy of a locked page is a new, open one
         isEditLocked: false,
         // -> The page being created is very often the one that was missing, and it is not missing now
@@ -1384,7 +1394,8 @@ export const usePageStore = defineStore('page', {
     /**
      * PAGE SAVE
      *
-     * The page, and then its owners, its lifecycle rules and its sign-off if they were changed.
+     * The page, and then its owners, its lifecycle rules, its sign-off and its watchers if they were
+     * changed.
      * Separate requests because none of them is page content: a save of the page records a version, and they are in no
      * version. Which is also why a save that changed nothing BUT those sends the page not at all -- it
      * would record a version that differs from the one before it in nothing.
@@ -1396,12 +1407,13 @@ export const usePageStore = defineStore('page', {
       const ownership = editorStore.ownership
       const lifecycleRules = editorStore.lifecycleRules
       const signOff = editorStore.signOff
+      const watchers = editorStore.watchers
       // -> What has not gone up yet, and is put back as pending if anything below fails
-      let unsent = { ownership, lifecycleRules, signOff }
+      let unsent = { ownership, lifecycleRules, signOff, watchers }
       try {
         if (
           isCreate ||
-          (!ownership && !lifecycleRules && !signOff) ||
+          (!ownership && !lifecycleRules && !signOff && !watchers) ||
           editorStore.hasPendingPageChanges
         ) {
           await this.pageSaveFields()
@@ -1431,6 +1443,10 @@ export const usePageStore = defineStore('page', {
           await this.pageSaveSignOff(signOff)
           unsent = { ...unsent, signOff: null }
         }
+        if (watchers) {
+          await this.pageSaveWatchers(watchers)
+          unsent = { ...unsent, watchers: null }
+        }
         // -> A save records a new version, which clears the sign-off the header is showing
         if (this.signOff && !signOff) {
           await this.pageLoadSignOff().catch((err) => console.warn(err))
@@ -1449,7 +1465,8 @@ export const usePageStore = defineStore('page', {
         editorStore.$patch({
           ownership: unsent.ownership ?? editorStore.ownership,
           lifecycleRules: unsent.lifecycleRules ?? editorStore.lifecycleRules,
-          signOff: unsent.signOff ?? editorStore.signOff
+          signOff: unsent.signOff ?? editorStore.signOff,
+          watchers: unsent.watchers ?? editorStore.watchers
         })
         console.warn(err)
         throw err
@@ -1681,6 +1698,28 @@ export const usePageStore = defineStore('page', {
           groups: approvers.groups
         }
       })
+      editorStore.settleChanges()
+    },
+    /**
+     * PAGE SAVE - WATCHERS
+     *
+     * The users and groups the properties panel assigned to watch the page. Left pending by
+     * `pageSave` when it fails, as the owners are. Never touches anybody's own watch.
+     *
+     * @param watchers `{ users, groups }`, as `editorStore.watchers` holds it
+     */
+    async pageSaveWatchers(watchers) {
+      const editorStore = useEditorStore()
+      const siteStore = useSiteStore()
+      const resp = unwrap(
+        await API_CLIENT.put(`sites/${siteStore.id}/pages/${this.id}/watchers`, {
+          json: {
+            users: watchers.users.map((user) => user.id),
+            groups: watchers.groups.map((group) => group.id)
+          }
+        }).json()
+      )
+      this.$patch({ watchers: resp.watchers })
       editorStore.settleChanges()
     },
     /**

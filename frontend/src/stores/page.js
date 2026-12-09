@@ -103,6 +103,7 @@ export const SAVED_PAGE_FIELDS = [
   'isSearchable',
   'isTemplate',
   'localeRelations',
+  'notifyDelay',
   'password',
   'publishEndDate',
   'publishStartDate',
@@ -257,6 +258,14 @@ export const usePageStore = defineStore('page', {
      * value for anybody else, and the properties panel shows it read-only to them.
      */
     isTemplate: false,
+    /**
+     * How long the page's watchers wait for the change email, such as `10m`, or null for the delay of
+     * the wiki. Saved with the page, but the server keeps the stored value for anybody without
+     * `manage:pages` on it, and the page answer is null for them.
+     */
+    notifyDelay: null,
+    /** The wiki's own email delay, which applies while `notifyDelay` is null. Not a page field. */
+    notifyDelayDefault: null,
     locale: 'en',
     navigationId: null,
     navigationMode: 'inherit',
@@ -940,6 +949,8 @@ export const usePageStore = defineStore('page', {
         isBrowsable: props.isBrowsable ?? editor !== 'redirect',
         isSearchable: props.isSearchable ?? editor !== 'redirect',
         isTemplate: props.isTemplate ?? false,
+        // -> Never carried over by a copy or a template: a new page waits for the delay of the wiki
+        notifyDelay: null,
         /*
           A page being created is not a post of anything yet: it has not been saved, so no blog has it
           under its path. Cleared rather than left at whatever the page this one was started from

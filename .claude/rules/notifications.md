@@ -56,6 +56,11 @@ it is; what follows is what is easy to get wrong.
   `emailAfterFor` in the fan-out the only place it is set — the seam a digest schedule would use.
   Opening a page or its Talk tab marks its entries read (`viewer.unreadNotifications`, `markSeen`),
   which is what lets the next change email again.
+- **A page can set its own email delay** (`pages.notifyDelay`, `manage:pages`, not part of a
+  version). The fan-out reads it once per event, and only for a category with `usesPageEmailDelay`
+  (today `watchedPage` alone), then hands it to `emailAfterFor`, which stays the only place a due time
+  is made. A missing page row means the instance delay. The mail run is queued for the soonest
+  `emailAfter` the run wrote (`RunContext.earliestEmailAfter`), not for the instance delay.
 - **The drain claims rows with a lease** (`emailState = 'sending'`, `emailAfter` as the expiry) rather
   than a transaction held across the send — see the note on worker connections under `tasks/workers/`.
 - **Every mail carries RFC 8058 one-click unsubscribe.** The token is an HMAC with

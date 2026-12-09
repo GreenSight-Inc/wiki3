@@ -1273,6 +1273,16 @@ export const pages = pgTable(
      */
     isTemplate: boolean().notNull().default(false),
     /**
+     * How long the watchers of the page wait before the email about a change to it is due, as a
+     * duration such as `10m` (1 second to 1 hour). Null means the instance delay,
+     * `notifications.emailDelay`. Read by the fan-out for a category with `usesPageEmailDelay` only.
+     * Set and cleared only by an author holding `manage:pages` on the page, with the page save; any
+     * other author's value is ignored (`models/pages.ts`).
+     *
+     * Not part of a version, like `isTemplate`: restoring an old version leaves it as it is.
+     */
+    notifyDelay: varchar({ length: 8 }),
+    /**
      * How readers have rated the page, per scale: `{ thumbs?: { count, sum, up, down }, stars?: … }`.
      * A cache of the `pageRatings` rows, rewritten by every rating and withdrawal (`models/pageRatings.ts`)
      * so that a page view reads it off the row it already loads instead of aggregating per view.

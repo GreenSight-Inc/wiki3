@@ -79,6 +79,8 @@ class RunContext {
   decisions = new Map<string, boolean>()
   emailDelaySeconds = DEFAULT_EMAIL_DELAY
   mailConfigured = false
+  /** The soonest `emailAfter` this run wrote, which is when the mail run is asked for. */
+  earliestEmailAfter: Date | null = null
 
   async load(): Promise<void> {
     const rows = await WIKI.db
@@ -256,13 +258,35 @@ async function alreadyNotified(event: NotificationEvent, userIds: string[]): Pro
 /**
  * When a new entry's email may go out — the one place that is decided.
  *
- * Today it is the instance's email delay from now, the window in which whatever else happens to the
- * same thing joins the same mail. It is also where a per-user digest schedule (hourly, daily) would
- * attach: such a schedule is a later answer here, and nothing in the mail drain has to change for it,
- * since the drain sends whatever `emailAfter` says is due and never asks why.
+ * Today it is the page's own delay from now when the category reads it (`usesPageEmailDelay`) and the
+ * page has one, and the instance's email delay otherwise: the window in which whatever else happens
+ * to the same thing joins the same mail. It is also where a per-user digest schedule (hourly, daily)
+ * would attach: such a schedule is a later answer here, and nothing in the mail drain has to change
+ * for it, since the drain sends whatever `emailAfter` says is due and never asks why.
  */
-function emailAfterFor(ctx: RunContext): Date {
-  return new Date(Date.now() + ctx.emailDelaySeconds * 1000)
+function emailAfterFor(ctx: RunContext, pageDelaySeconds?: number): Date {
+  return new Date(Date.now() + (pageDelaySeconds ?? ctx.emailDelaySeconds) * 1000)
+}
+
+/**
+ * The page's own email delay in seconds (`pages.notifyDelay`), read once per event. Undefined when
+ * the page has none, or is gone — a deletion — so the instance delay applies.
+ */
+async function pageEmailDelayOf(
+  ctx: RunContext,
+  event: NotificationEvent
+): Promise<number | undefined> {
+  const pageId = event.data.page?.id
+  if (!pageId) {
+    return undefined
+  }
+  const rows = await WIKI.db
+    .select({ notifyDelay: pagesTable.notifyDelay })
+    .from(pagesTable)
+    .where(eq(pagesTable.id, pageId))
+    .limit(1)
+  const value = rows[0]?.notifyDelay
+  return value ? durationToSeconds(value, ctx.emailDelaySeconds) : undefined
 }
 
 /**
@@ -274,7 +298,8 @@ async function deliverBatch(
   ctx: RunContext,
   event: NotificationEvent,
   category: NotificationCategory,
-  ids: string[]
+  ids: string[],
+  pageDelaySeconds?: number
 ): Promise<boolean> {
   let recipients = await recipientsAmong(event, ids)
   const access = category.access
@@ -309,7 +334,7 @@ async function deliverBatch(
   const entry = category.entry(event)
   const groupKey = category.groupKey(event)
   const siteId = category.scope === 'site' ? event.siteId : null
-  const emailAfter = emailAfterFor(ctx)
+  const emailAfter = emailAfterFor(ctx, category.usesPageEmailDelay ? pageDelaySeconds : undefined)
   let anyEmail = false
 
   const values = recipients.map((r) => {
@@ -376,6 +401,9 @@ async function deliverBatch(
         setWhere: sql`${notificationsTable.lastEventId} IS DISTINCT FROM excluded."lastEventId"`
       })
   }
+  if (anyEmail && (!ctx.earliestEmailAfter || emailAfter < ctx.earliestEmailAfter)) {
+    ctx.earliestEmailAfter = emailAfter
+  }
   return anyEmail
 }
 
@@ -439,6 +467,10 @@ async function processEvent(
     const index = categories.findIndex((category) => category.key === claimed.cursor!.category)
     start = index < 0 ? categories.length : index
   }
+  // -> Read only when a category that waits for the page's own delay is still to run
+  const pageDelaySeconds = categories.slice(start).some((category) => category.usesPageEmailDelay)
+    ? await pageEmailDelayOf(ctx, event)
+    : undefined
   for (let i = start; i < categories.length; i++) {
     const category = categories[i]!
     /*
@@ -451,7 +483,7 @@ async function processEvent(
     }
     const after = i === start ? (claimed.cursor?.after ?? null) : null
     for await (const ids of category.recipients(event, after)) {
-      if (await deliverBatch(ctx, event, category, ids)) {
+      if (await deliverBatch(ctx, event, category, ids, pageDelaySeconds)) {
         onEmail()
       }
       if (signal.aborted) {
@@ -520,8 +552,9 @@ export async function dispatchPending(signal: AbortSignal): Promise<void> {
   if (processed > 0) {
     WIKI.logger.debug(`Dispatched ${processed} notification event(s).`)
   }
-  if (anyEmail) {
-    await enqueueOnce('sendNotificationMail', emailAfterFor(ctx))
+  // -> The soonest entry written, so a page delay shorter than the instance delay is not sent late
+  if (anyEmail && ctx.earliestEmailAfter) {
+    await enqueueOnce('sendNotificationMail', ctx.earliestEmailAfter)
   }
   // -> Something is still waiting and nobody holds it, which is either more than one run could take
   //    or what this one let go when it was told to stop. A claim somebody abandoned is picked up by

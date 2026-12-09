@@ -256,6 +256,26 @@ export function mayKnowOfPage(
 }
 
 /**
+ * The page's own email delay and the instance delay it falls back to, for the properties panel --
+ * so only for a requester holding `manage:pages` on the page, who is whoever may change it. Null for
+ * anybody else.
+ *
+ * No route-level permissions: `manage:pages` is a page rule permission, asked of the page here.
+ */
+function notifyDelayFieldsFor(
+  req: FastifyRequest,
+  page: Page
+): { notifyDelay: string | null; notifyDelayDefault: string | null } {
+  if (!mayOnPage(req, 'manage:pages', page)) {
+    return { notifyDelay: null, notifyDelayDefault: null }
+  }
+  return {
+    notifyDelay: page.notifyDelay,
+    notifyDelayDefault: WIKI.config.notifications?.emailDelay ?? null
+  }
+}
+
+/**
  * A page's counterparts in other locales, cut to the ones this requester may read.
  *
  * `getPage` has already left out those that are not live for them; a counterpart they may not read
@@ -1358,6 +1378,7 @@ async function routes(app: FastifyInstance) {
         signOff,
         watchers,
         lifecycleRules,
+        ...notifyDelayFieldsFor(req, page),
         viewer: {
           canMarkReviewed,
           permissions: pagePermissionsFor(req, page),
@@ -1480,7 +1501,12 @@ async function routes(app: FastifyInstance) {
       const commentsCount = WIKI.models.comments.usesBuiltIn(req.params.siteId)
         ? await WIKI.models.comments.countForPage(page.id)
         : 0
-      return { ...page, localeRelations: readableCounterparts(req, page), commentsCount }
+      return {
+        ...page,
+        ...notifyDelayFieldsFor(req, page),
+        localeRelations: readableCounterparts(req, page),
+        commentsCount
+      }
     }
   )
 
@@ -1573,7 +1599,7 @@ async function routes(app: FastifyInstance) {
       return {
         ok: true,
         message: 'Page created successfully.',
-        page
+        page: { ...page, ...notifyDelayFieldsFor(req, page) }
       }
     }
   )
@@ -1669,7 +1695,7 @@ async function routes(app: FastifyInstance) {
       return {
         ok: true,
         message: 'Page updated successfully.',
-        page
+        page: { ...page, ...notifyDelayFieldsFor(req, page) }
       }
     }
   )
@@ -1772,7 +1798,7 @@ async function routes(app: FastifyInstance) {
       return {
         ok: true,
         message: 'Page converted successfully.',
-        page
+        page: { ...page, ...notifyDelayFieldsFor(req, page) }
       }
     }
   )
@@ -1961,7 +1987,7 @@ async function routes(app: FastifyInstance) {
       return {
         ok: true,
         message: 'Page moved successfully.',
-        page,
+        page: { ...page, ...notifyDelayFieldsFor(req, page) },
         ...(relink
           ? {
               relinked: {
@@ -2389,7 +2415,7 @@ async function routes(app: FastifyInstance) {
       return {
         ok: true,
         message: 'Page restored successfully.',
-        page
+        page: { ...page, ...notifyDelayFieldsFor(req, page) }
       }
     }
   )

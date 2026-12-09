@@ -26,5 +26,7 @@ export const watchedPage: NotificationCategory = {
     variant: event.data.variant,
     pageId: event.kind === 'page:delete' ? null : event.data.page!.id,
     data: snapshotOf(event)
-  })
+  }),
+  // -> A page edited in bursts may ask its watchers to wait longer, so the burst is one email
+  usesPageEmailDelay: true
 }

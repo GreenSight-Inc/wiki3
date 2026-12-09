@@ -94,6 +94,12 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         description:
           'Offer the page as a template. Ignored unless the author holds `manage:pages` on the page: the page is saved, and the flag stays as it was (a new page is not a template).'
       },
+      notifyDelay: {
+        type: ['string', 'null'],
+        maxLength: 8,
+        description:
+          'How long the page’s watchers wait before the email about a change to it is due, as a duration such as `10m`, from 1 second to 1 hour. Null clears it, so the instance delay applies. Ignored unless the author holds `manage:pages` on the page: the page is saved, and the value stays as it was (a new page has none). A value of the wrong form or size answers 400.'
+      },
       password: {
         type: 'string',
         maxLength: 255
@@ -229,6 +235,16 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
         type: 'boolean',
         description:
           'The page is a template: listed by `GET …/pages/templates`, and the only kind of page the editor will start a new page from by link. Set with the page save by an author holding `manage:pages` on it. Not part of a version, so restoring one leaves it as it is.'
+      },
+      notifyDelay: {
+        type: ['string', 'null'],
+        description:
+          'The page’s own email delay for its watchers, such as `10m`, or null when it uses the instance delay. Null for a requester without `manage:pages` on the page. Set with the page save by an author holding `manage:pages` on it. Not part of a version.'
+      },
+      notifyDelayDefault: {
+        type: ['string', 'null'],
+        description:
+          'The instance email delay (`notifications.emailDelay`), which applies while `notifyDelay` is null. Null for a requester without `manage:pages` on the page.'
       },
       relations: {
         type: 'array',

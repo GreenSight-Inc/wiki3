@@ -80,6 +80,19 @@ function failedSinceCondition(since: SQL) {
   return and(eq(notificationsTable.emailState, 'failed'), gte(notificationsTable.updatedAt, since))
 }
 
+/**
+ * Whether a value is a valid email delay: whole digits and one of `s`, `m`, `h`, from 1 second to
+ * 1 hour. The one rule for the instance delay (`notifications.emailDelay`) and a page's own delay
+ * (`pages.notifyDelay`).
+ */
+export function isValidEmailDelay(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d+[smh]$/.test(value)) {
+    return false
+  }
+  const delay = durationToSeconds(value, 0)
+  return delay >= 1 && delay <= 3600
+}
+
 /** A page, in whatever shape a model has it in hand. */
 interface PageLike {
   id: string
@@ -726,8 +739,7 @@ class Notifications {
     ) {
       return 'Retention must be a whole number of days between 1 and 3650.'
     }
-    const delay = durationToSeconds(merged.emailDelay, 0)
-    if (!/^\d+[smh]$/.test(String(merged.emailDelay ?? '')) || delay < 1 || delay > 3600) {
+    if (!isValidEmailDelay(merged.emailDelay)) {
       return 'The email delay must be a duration such as 30s, 3m or 1h, of at most an hour.'
     }
     if (

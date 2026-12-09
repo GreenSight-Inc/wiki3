@@ -21,6 +21,7 @@ import type { SourceSyntax } from '../helpers/linkRewrite.ts'
 import { relinkHref, rewriteRenderLinks } from '../helpers/pageLinks.ts'
 import { currentVia } from '../helpers/via.ts'
 import { SYSTEM_PERMISSION, type AccessActor } from './groups.ts'
+import { isValidEmailDelay } from './notifications.ts'
 import type { RulePageRef } from '../helpers/pageRules.ts'
 import type { FastifyRequest } from 'fastify'
 import type { TocNode } from './rendering.ts'
@@ -356,6 +357,8 @@ export interface Page {
   isEditLocked: boolean
   /** Whether the page is a template — see `pages.isTemplate` in the schema. */
   isTemplate: boolean
+  /** The page's own email delay for its watchers — see `pages.notifyDelay` in the schema. */
+  notifyDelay: string | null
   /** Whether this page shows what links to it. The site-wide switch is `features.backlinks`. */
   allowBacklinks: boolean
   relations: any[]
@@ -451,6 +454,8 @@ export interface PageInput {
   isSearchable?: boolean
   /** Ignored unless the author holds `manage:pages` on the page — see `templateFlagFor`. */
   isTemplate?: boolean
+  /** Ignored unless the author holds `manage:pages` on the page — see `notifyDelayFor`. */
+  notifyDelay?: string | null
   password?: string
   allowBacklinks?: boolean
   relations?: any[]
@@ -684,6 +689,30 @@ function templateFlagFor(
     return undefined
   }
   return WIKI.models.groups.checkAccess(actor, 'manage:pages', page) ? input.isTemplate : undefined
+}
+
+/**
+ * What a save writes to `notifyDelay`: the author's value when they hold `manage:pages` on the page,
+ * null to clear it, and otherwise undefined, which leaves an existing page as it is and a new one
+ * with none. Ignored rather than refused for anyone else, as `templateFlagFor` is.
+ *
+ * A value that is not a duration of 1 second to 1 hour is refused, regardless of who sent it.
+ */
+function notifyDelayFor(
+  actor: PageActor,
+  page: RulePageRef,
+  input: { notifyDelay?: string | null }
+): string | null | undefined {
+  if (input.notifyDelay === undefined) {
+    return undefined
+  }
+  if (input.notifyDelay !== null && !isValidEmailDelay(input.notifyDelay)) {
+    throw new CustomError(
+      'pageNotifyDelayInvalid',
+      'Enter a duration such as 30s, 10m or 1h, of at most an hour.'
+    )
+  }
+  return WIKI.models.groups.checkAccess(actor, 'manage:pages', page) ? input.notifyDelay : undefined
 }
 
 /**
@@ -1198,6 +1227,7 @@ class Pages {
       isLocked: locked,
       isEditLocked: row.isEditLocked,
       isTemplate: row.isTemplate,
+      notifyDelay: row.notifyDelay,
       relations: locked ? [] : (row.relations ?? []),
       // -> Not withheld from a locked page: which languages a page exists in is not what a password
       //    covers, and the lock screen is where a reader most needs to be able to switch to one
@@ -2452,6 +2482,7 @@ class Pages {
         //    doorway to the page the reader actually wanted, which is the one search should offer
         isSearchable: isRedirect ? false : (input.isSearchable ?? true),
         isTemplate: templateFlagFor(actor, { siteId, locale, path, tags: input.tags ?? [] }, input),
+        notifyDelay: notifyDelayFor(actor, { siteId, locale, path, tags: input.tags ?? [] }, input),
         locale,
         password: input.password || null,
         path,
@@ -2754,6 +2785,10 @@ class Pages {
     const isTemplate = templateFlagFor(actor, existing, patch)
     if (isTemplate !== undefined) {
       values.isTemplate = isTemplate
+    }
+    const notifyDelay = notifyDelayFor(actor, existing, patch)
+    if (notifyDelay !== undefined) {
+      values.notifyDelay = notifyDelay
     }
     if (patch.relations !== undefined) {
       values.relations = patch.relations

@@ -84,6 +84,9 @@ const EXCLUDED_FROM_META = new Set([
   // -> Nor this: whether the wiki offers the page as a template is not what the page says, and
   //    restoring an old version must not take it off the From Template list or put it back on
   'isTemplate',
+  // -> Nor how long its watchers wait for the change email: restoring an old version must not change
+  //    the page's own delay (`pages.notifyDelay`)
+  'notifyDelay',
   // -> Held in columns of their own
   'locale',
   'path',

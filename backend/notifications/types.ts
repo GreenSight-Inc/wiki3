@@ -177,6 +177,12 @@ export interface NotificationCategory {
   access: readonly string[] | null
   groupKey: (event: NotificationEvent) => string
   entry: (event: NotificationEvent) => NotificationEntry
+  /**
+   * Whether the email of a new entry waits for the page's own delay (`pages.notifyDelay`) rather than
+   * the instance delay. The fan-out reads the page value once per event, and only for a category
+   * that sets this; a page without a value, or one already deleted, falls to the instance delay.
+   */
+  usesPageEmailDelay?: boolean
 }
 
 /** The page an event is about, in the form an access rule is checked against. */

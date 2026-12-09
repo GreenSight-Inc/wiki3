@@ -647,6 +647,16 @@ both the fan-out insert and the coalesce go through it. Today it answers
 `now + emailDelay`. It is the seam where hourly and daily digests attach later
 ([§10.5](#105-leaving-room-for-hourly-and-daily-digests)).
 
+**A page can set the length of its own window.** `pages.notifyDelay` holds a duration in the form of
+`emailDelay`, from 1 second to 1 hour, or null for the instance delay. Only a category with
+`usesPageEmailDelay` reads it, and today that is `watchedPage` alone. The fan-out reads the value
+once per event, in `processEvent`, and passes it to `emailAfterFor`. A deleted page has no row, so
+its deletion entry takes the instance delay. The cadence above does not change: the page value sets
+only the length of the window of a new or revived entry, and a pending entry keeps its due time. The
+mail run is queued for the soonest `emailAfter` the fan-out wrote, so a page delay shorter than the
+instance delay is not sent late. Only `manage:pages` on the page sets it, with the page save, and it
+is not part of a version.
+
 ### 10.3 The drain
 
 `tasks/workers/send-notification-mail.ts`:
@@ -806,7 +816,7 @@ the per-site switch ([§11](#11-the-site-switch)).
 | Key | Default | What | Where |
 | --- | ------- | ---- | ----- |
 | `notifications.retentionDays` | 60 | Entries older than this are purged, read or not | Settings blob, edited on Admin → Notifications |
-| `notifications.emailDelay` | `3m` | The window of [§10.2](#102-cadence) | Same |
+| `notifications.emailDelay` | `3m` | The window of [§10.2](#102-cadence). A page can override it for `watchedPage` with `pages.notifyDelay` (`usesPageEmailDelay`) | Same |
 | `notifications.mailBatchSize` | 100 | Users per mail run. Raise it for a mail server that can take more, lower it for one that throttles. The API refuses anything outside 1–1000 | Same |
 | `notifications.sections` | `email` for each of `watching`, `discussions`, `reviews`, `everything` | What each section of Profile → Notifications may deliver: `off`, `inApp` or `email`. A master switch over the users' choices, never written into them ([§12.3](#123-what-a-section-may-deliver)) | Same |
 | `notifications.unsubscribeSecret` | generated on boot when missing | Signs unsubscribe tokens ([§10.4](#104-one-click-unsubscribe-rfc-8058)) | Settings blob, never returned by the API |

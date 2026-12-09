@@ -744,6 +744,21 @@
               checked-icon="la:check"
               unchecked-icon="la:times" />
           </div>
+          <!--
+            Also `manage:pages` only, and hidden rather than read-only for anybody else: the page
+            answer withholds both the page's delay and the wiki's from them.
+          -->
+          <div v-if="mayManagePage">
+            <w-input
+              :model-value="state.notifyDelayText"
+              @update:model-value="setNotifyDelay"
+              :label="t(`editor.props.notifyDelay`)"
+              :placeholder="t(`editor.props.notifyDelayPlaceholder`, { delay: notifyDelayDefault })"
+              :hint="t(`editor.props.notifyDelayHint`, { delay: notifyDelayDefault })"
+              :rules="[notifyDelayRule]"
+              autocomplete="off"
+              dense />
+          </div>
           <div>
             <w-toggle
               v-model="state.requirePassword"
@@ -857,7 +872,9 @@ const state = reactive({
   ownerLookups: 0,
   showLifecycleRuleDialog: false,
   editLifecycleRuleIdx: null,
-  editLockBusy: false
+  editLockBusy: false,
+  // -> What is typed in the email delay field, which reaches the store only once it is valid
+  notifyDelayText: pageStore.notifyDelay ?? ''
 })
 
 // REFS
@@ -892,6 +909,7 @@ const mayWriteTags = computed(() => userStore.pagePermissions.includes('write:ta
   suggest mode.
 */
 const mayManagePage = computed(() => userStore.pagePermissions.includes('manage:pages'))
+const notifyDelayDefault = computed(() => pageStore.notifyDelayDefault ?? '')
 const showEditLock = computed(() => Boolean(pageStore.id) && editorStore.mode !== 'suggest')
 const editLockTooltip = computed(() => {
   if (mayManagePage.value) {
@@ -1106,6 +1124,17 @@ pageStore.$subscribe((mutation) => {
     lastChangeTimestamp: Temporal.Now.instant()
   })
 })
+
+// -> A delay set from elsewhere -- another page loaded, a save answered -- replaces what is typed,
+//    unless what is typed already says the same
+watch(
+  () => pageStore.notifyDelay,
+  (value) => {
+    if ((state.notifyDelayText.trim() || null) !== value) {
+      state.notifyDelayText = value ?? ''
+    }
+  }
+)
 
 // METHODS
 
@@ -1331,6 +1360,40 @@ function setTemplate(value) {
   if (value) {
     pageStore.isBrowsable = false
     pageStore.isSearchable = false
+  }
+}
+
+/**
+ * A page's email delay as the server accepts it: whole digits and one of `s`, `m`, `h`, from 1 second
+ * to 1 hour. Mirrors `isValidEmailDelay` in `backend/models/notifications.ts`, which a frontend
+ * module cannot import.
+ */
+const NOTIFY_DELAY_UNIT_SECONDS = { s: 1, m: 60, h: 3600 }
+function isValidNotifyDelay(value) {
+  const match = /^(\d+)([smh])$/.exec(value)
+  if (!match) {
+    return false
+  }
+  const seconds = Number(match[1]) * NOTIFY_DELAY_UNIT_SECONDS[match[2]]
+  return seconds >= 1 && seconds <= 3600
+}
+
+function notifyDelayRule(value) {
+  const text = (value ?? '').trim()
+  return text === '' || isValidNotifyDelay(text) || t('editor.props.notifyDelayInvalid')
+}
+
+/**
+ * Keep what was typed, and store it only once it is valid -- empty is null, the delay of the wiki --
+ * so that a save while the field shows an error sends the last valid value.
+ */
+function setNotifyDelay(value) {
+  state.notifyDelayText = value ?? ''
+  const text = state.notifyDelayText.trim()
+  if (text === '') {
+    pageStore.notifyDelay = null
+  } else if (isValidNotifyDelay(text)) {
+    pageStore.notifyDelay = text
   }
 }
 

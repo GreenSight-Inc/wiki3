@@ -52,6 +52,6 @@
 
 ## 8. Delivery
 
-- [ ] 8.1 The user reviews the diff and commits it. Assumption: the check set alone is enough under working rule C (design.md D12). If the user asks for a throwaway instance, add the boot, check, and teardown steps of `.claude/skills/throwaway-instance/` here before 8.2. That test needs Node.js 26 and so the dev container.
+- [x] 8.1 The user reviews the diff and commits it. Assumption: the check set alone is enough under working rule C (design.md D12). If the user asks for a throwaway instance, add the boot, check, and teardown steps of `.claude/skills/throwaway-instance/` here before 8.2. That test needs Node.js 26 and so the dev container.
 - [ ] 8.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.
 - [ ] 8.3 user-run: after the cutover, on the deployed Wiki.js 3, a page manager sets the delay of a page that had a legacy value, in Page Properties under Visibility. Expected: the field shows the value and the next watcher email for that page follows it.

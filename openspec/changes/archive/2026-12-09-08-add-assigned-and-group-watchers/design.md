@@ -87,7 +87,7 @@ Membership is frozen at the moment of the deletion, the last moment the rows exi
 
 Constants and types: `MAX_PAGE_ASSIGNED_WATCHERS = 50`, and `interface PageAssignedWatchers { users: UserLookup[]; groups: GroupLookup[] }`. Two methods join the `PageWatching` class.
 
-- `assignedOf(pageId): Promise<PageAssignedWatchers>` has the query of `pageSignOff.settingsOf`: left joins to `users` with `isActive` and `NOT isSystem`, and to `groups`, ordered by `coalesce(users.name, groups.name)`. A user disabled after the assignment is left out and the row stays.
+- `assignedOf(pageId): Promise<PageAssignedWatchers>` has the query of `pageSignOff.settingsOf`: left joins to `users` with `isActive` and `NOT isSystem`, and to `groups`, ordered by `coalesce(users.name, groups.name)`. A user disabled after the assignment is left out. The next save of the list drops the row, as it does for sign-off approvers and page owners.
 - `setAssigned(pageId, { users, groups }): Promise<PageAssignedWatchers>` deduplicates the ids. It refuses more than the limit with `CustomError('pageWatchersTooMany', 'A page can have at most 50 watchers.')`. It checks users through `WIKI.models.users.lookup({ ids, limit })` and groups through `WIKI.models.groups.lookup({ ids, limit })`, which never returns the guests group. A missing id throws `CustomError('pageWatcherInvalid', 'Every watcher must be an active user or a group other than Guests.')`. `CustomError` answers 400. In one transaction it locks the page row with `FOR UPDATE`, deletes the assigned rows of the page, and inserts the new ones. It returns `assignedOf(pageId)`.
 
 The model says nothing about the caller. The route decides who calls it. `watch`, `unwatch`, `isWatching`, and `listForUser` stay as they are.

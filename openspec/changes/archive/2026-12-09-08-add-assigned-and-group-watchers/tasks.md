@@ -59,5 +59,5 @@ Assumption: changes 09 and 10 are written beside this one and edit the notificat
 
 ## 8. Delivery
 
-- [ ] 8.1 The user reviews the diff and commits it. Assumption: the check set alone is enough under working rule C, because the section reuses the Sign-off pickers. If the user asks for a throwaway instance, add its steps here before 8.2. Use the boot, check, and teardown steps of `.claude/skills/throwaway-instance/`. Run them in the dev container with Node.js 26.
+- [x] 8.1 The user reviews the diff and commits it. Assumption: the check set alone is enough under working rule C, because the section reuses the Sign-off pickers. If the user asks for a throwaway instance, add its steps here before 8.2. Use the boot, check, and teardown steps of `.claude/skills/throwaway-instance/`. Run them in the dev container with Node.js 26.
 - [ ] 8.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.

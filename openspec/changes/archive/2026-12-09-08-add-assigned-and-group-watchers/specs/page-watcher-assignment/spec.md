@@ -68,7 +68,7 @@ A caller who adds a user not yet on the list SHALL also hold `list:users`, `read
 ### Requirement: The page payload names the assigned watchers to editors
 The system SHALL return the assigned users and groups of a page on the page payload. The requester SHALL hold `write:pages` or `manage:pages` on the page. Each entry carries its id and name.
 
-Users carry the same fields as in a user lookup and never an email address. Every other requester SHALL receive null in that field. A user disabled since the assignment SHALL be left out of the list while the row stays.
+Users carry the same fields as in a user lookup and never an email address. Every other requester SHALL receive null in that field. A user disabled since the assignment SHALL be left out of the list. Saving the list from the panel then removes the row of that user, as it does for sign-off approvers and page owners.
 
 #### Scenario: An editor opens the page
 - **WHEN** a requester with `write:pages` on the page fetches it
@@ -80,7 +80,7 @@ Users carry the same fields as in a user lookup and never an email address. Ever
 
 #### Scenario: An assigned user is disabled
 - **WHEN** an assigned user is disabled and an editor fetches the page
-- **THEN** that user is not in the list, and the user returns to it if the account is enabled again
+- **THEN** that user is not in the list, and the next save of the list from the panel removes the row of that user
 
 ### Requirement: The properties panel offers the watchers
 The page properties panel SHALL show a Watchers section to a requester with `write:pages` or `manage:pages` on the page, outside suggest mode. A requester with `manage:pages` SHALL see a user picker and a group picker that search as the person types. A requester with `write:pages` and no `manage:pages` SHALL see the list read-only with a note. A change SHALL be saved with the page save, by its own request. Every other reader and suggest mode SHALL see no section.

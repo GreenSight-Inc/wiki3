@@ -1,7 +1,11 @@
 import { defineStore } from 'pinia'
+import { defineAsyncComponent } from 'vue'
 
 import { pick } from 'es-toolkit/object'
 import { validate as uuidValidate } from 'uuid'
+
+import { dialog } from '@/composables/dialog'
+import { loading } from '@/composables/loading'
 
 import { useSiteStore } from './site'
 import { useEditorStore } from './editor'
@@ -459,6 +463,35 @@ export const usePageStore = defineStore('page', {
       return `${siteStore.localeUrlPrefix(state.locale)}/${state.path}${
         state.editor === 'redirect' ? '?redirect=no' : ''
       }`
+    },
+    /**
+     * The open suggestions to warn about before the editor opens, built from the page payload alone.
+     *
+     * `pendingSubmissions` is filled for a reviewer only, so a reader sees no suggestion here that the
+     * review menu would not already show them. Their own suggestion comes from `hasOpenSuggestion`,
+     * which carries no date, and goes first when the list does not already hold it.
+     */
+    openSuggestionEntries: (state) => {
+      const userStore = useUserStore()
+      const entries = state.pendingSubmissions.map((submission) => ({
+        id: submission.id,
+        authorName: submission.author?.name ?? '',
+        isGuest: submission.author?.isGuest === true,
+        createdAt: submission.createdAt,
+        isStale: submission.isStale === true,
+        isOwn: userStore.authenticated && submission.author?.id === userStore.id
+      }))
+      if (state.hasOpenSuggestion && !entries.some((entry) => entry.isOwn)) {
+        entries.unshift({
+          id: null,
+          authorName: '',
+          isGuest: false,
+          createdAt: null,
+          isStale: false,
+          isOwn: true
+        })
+      }
+      return entries
     }
   },
   actions: {
@@ -1211,7 +1244,7 @@ export const usePageStore = defineStore('page', {
      * that coming back to the button carries on from where they left off, and it is also the only way
      * an anonymous reader gets the source at all.
      */
-    async pageSuggest() {
+    async pageSuggest({ skipGate = false } = {}) {
       const editorStore = useEditorStore()
       const siteStore = useSiteStore()
 
@@ -1224,6 +1257,11 @@ export const usePageStore = defineStore('page', {
       // -> Submitting would be refused, so the editor is not opened on a suggestion that cannot be sent
       if (this.isEditLocked) {
         throw new Error('ERR_PAGE_EDIT_LOCKED')
+      }
+      // -> Before the `$patch` below: after a "Go back", no suggestion text may be left in the store,
+      //    where the page view would draw it as the page
+      if (!skipGate) {
+        await this.pageOpenSuggestionsGate('suggest')
       }
 
       this.$patch({
@@ -1385,6 +1423,13 @@ export const usePageStore = defineStore('page', {
         return
       }
 
+      // -> After the hand-off above, which runs the gate of `pageSuggest`, so nobody meets it twice
+      const decision = await this.pageOpenSuggestionsGate('edit')
+      if (decision === 'continue') {
+        await this.pageSuggest({ skipGate: true })
+        return
+      }
+
       if (!editorStore.configIsLoaded) {
         await editorStore.fetchConfigs()
       }
@@ -1394,6 +1439,74 @@ export const usePageStore = defineStore('page', {
         mode: 'edit',
         editor: this.editor
       })
+    },
+    /**
+     * PAGE - OPEN SUGGESTIONS GATE
+     *
+     * Asked by `pageEdit` and `pageSuggest` before the editor opens, so that every way into it meets
+     * the same warning: on a managed page with open suggestions, the reader sees them first and picks
+     * what to do. The list is `openSuggestionEntries` and nothing more -- no request, and no test of
+     * its own beyond what the page payload already answered.
+     *
+     * Answers `proceed` or `continue`. A decision that leaves the editor closed is thrown instead:
+     * `ERR_OPEN_SUGGESTIONS_LEFT` once the review screen is open, `ERR_OPEN_SUGGESTIONS_BACK` for a
+     * "Go back", Escape or a click outside.
+     *
+     * @param {'edit' | 'suggest'} mode
+     * @returns {Promise<'proceed' | 'continue'>}
+     */
+    async pageOpenSuggestionsGate(mode) {
+      if (!this.isManaged) {
+        return 'proceed'
+      }
+      const entries = this.openSuggestionEntries
+      if (entries.length < 1) {
+        return 'proceed'
+      }
+      // -> The button already reads "Continue Suggestion", so the reader knows about their own
+      if (mode === 'suggest' && entries.every((entry) => entry.isOwn)) {
+        return 'proceed'
+      }
+
+      // -> The caller's overlay would sit on top of the dialog; it comes back for a `proceed`
+      loading.hide()
+      const result = await new Promise((resolve) => {
+        let answer = null
+        dialog({
+          component: defineAsyncComponent(() => import('../components/OpenSuggestionsDialog.vue')),
+          componentProps: {
+            entries,
+            mode,
+            canContinue: this.canSuggestEdits,
+            canReviewEntries: this.canReview
+          }
+        })
+          .onOk((payload) => {
+            answer = payload
+          })
+          .onDismiss(() => resolve(answer))
+      })
+
+      if (result?.action === 'review' && result.submissionId) {
+        // -> From the `/_edit` address, replace it: Back from the review would otherwise open the editor,
+        //    and this warning, a second time
+        const target = { path: `/_inbox/review/${result.submissionId}`, query: { from: 'page' } }
+        if (this.router.currentRoute.value.path.startsWith('/_edit')) {
+          this.router.replace(target)
+        } else {
+          this.router.push(target)
+        }
+        throw new Error('ERR_OPEN_SUGGESTIONS_LEFT')
+      }
+      if (result?.action === 'continue') {
+        loading.show()
+        return 'continue'
+      }
+      if (result?.action === 'proceed') {
+        loading.show()
+        return 'proceed'
+      }
+      throw new Error('ERR_OPEN_SUGGESTIONS_BACK')
     },
     /**
      * PAGE - LOCK / UNLOCK EDITS

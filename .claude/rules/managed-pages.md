@@ -6,6 +6,7 @@ paths:
   - "backend/api/approvals.ts"
   - "backend/api/schemas/approval.ts"
   - "frontend/src/pages/InboxReview.vue"
+  - "frontend/src/components/OpenSuggestionsDialog.vue"
   - "backend/notifications/categories/suggestionReviewed.ts"
 ---
 
@@ -80,5 +81,10 @@ for an idea on a feedback board.
 - **Decline and withdraw.** Decline deletes the suggestion and tells its author through
   `suggestionReviewed`, with the comment (at most 1000 characters) as the excerpt. The comment goes to
   the webhook too, never into the audit log. Withdraw sends no webhook and no notification.
+- **The open suggestions warning.** `pageOpenSuggestionsGate` in `frontend/src/stores/page.js`
+  runs in `pageEdit` and in `pageSuggest`, before the editor opens, so every way into the editor
+  meets it. It shows `OpenSuggestionsDialog.vue` on a managed page only. Its list is the page
+  payload and nothing more: `pendingSubmissions`, which a reviewer alone receives, and
+  `hasOpenSuggestion`. It makes no request and adds no test of its own.
 - **Attachments.** In suggest mode a signed-in author holding `write:assets` at the page attaches
   files, which go up with the submit as ordinary assets and stay when the suggestion is declined.

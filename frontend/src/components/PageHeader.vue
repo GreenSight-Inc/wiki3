@@ -1097,11 +1097,19 @@ async function suggestEdits() {
   try {
     await pageStore.pageSuggest()
   } catch (err) {
-    notify(
-      err.message === 'ERR_PAGE_EDIT_LOCKED'
-        ? { type: 'negative', message: t('editor.editLocked'), caption: t('editor.editLockedHint') }
-        : { type: 'negative', message: t('common.page.suggestFailed'), caption: err.message }
-    )
+    // -> Closed from the open suggestions warning, which leaves the page view or opens the review,
+    //    so there is nothing to report
+    if (!['ERR_OPEN_SUGGESTIONS_BACK', 'ERR_OPEN_SUGGESTIONS_LEFT'].includes(err.message)) {
+      notify(
+        err.message === 'ERR_PAGE_EDIT_LOCKED'
+          ? {
+              type: 'negative',
+              message: t('editor.editLocked'),
+              caption: t('editor.editLockedHint')
+            }
+          : { type: 'negative', message: t('common.page.suggestFailed'), caption: err.message }
+      )
+    }
   }
   loading.hide()
 }

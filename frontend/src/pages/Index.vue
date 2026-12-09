@@ -1780,6 +1780,14 @@ watch(
         })
       } catch (err) {
         editorStore.closeEditor()
+        // -> The open suggestions warning: "Go back" returns to the page with nothing to report, and
+        //    "Review" has already opened the review screen
+        if (err.message === 'ERR_OPEN_SUGGESTIONS_LEFT') {
+          return
+        }
+        if (err.message === 'ERR_OPEN_SUGGESTIONS_BACK') {
+          return router.replace(`/${route.params.pagePath}`)
+        }
         if (err.message === 'ERR_PAGE_EDIT_LOCKED') {
           notify({
             type: 'negative',

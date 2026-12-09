@@ -265,7 +265,10 @@ export const useSiteStore = defineStore('site', {
       showPrintBtn: true,
       showPageProgress: true,
       pageTransitions: true,
-      underlineLinks: false
+      underlineLinks: false,
+      loadingAnimation: 'ring',
+      loadingColor: '',
+      loadingSpeed: 100
     },
     sideDialogShown: false,
     sideDialogComponent: '',

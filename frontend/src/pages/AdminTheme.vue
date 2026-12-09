@@ -195,6 +195,136 @@
           </w-item>
         </w-card>
         <!-- ----------------------- -->
+        <!-- Loading and Saving Animation -->
+        <!-- ----------------------- -->
+        <w-card class="mt-4 pb-2">
+          <w-card-header>
+            {{ t('admin.theme.loadingAnimation') }}
+            <template #action>
+              <w-btn
+                class="acrylic-btn"
+                icon="la:redo-alt"
+                :label="t(`admin.theme.resetDefaults`)"
+                flat
+                size="sm"
+                color="pink"
+                @click="resetLoadingAnimation" />
+            </template>
+          </w-card-header>
+          <w-card-section class="text-caption text-grey-7 dark:text-grey-5 !py-1">
+            {{ t('admin.theme.loadingAnimationHint') }}
+          </w-card-section>
+          <w-item>
+            <blueprint-icon icon="synchronize" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.theme.loadingPreset`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section>
+              <w-select
+                v-model="state.config.loadingAnimation"
+                :options="loadingPresetOptions"
+                emit-value
+                map-options
+                dense
+                options-dense
+                :aria-label="t(`admin.theme.loadingPreset`)" />
+            </w-item-section>
+          </w-item>
+          <w-separator class="my-2" inset />
+          <w-item>
+            <blueprint-icon icon="fill-color" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.theme.loadingColor`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section side>
+              <div class="text-caption text-grey-6">
+                {{ state.config.loadingColor || t('admin.theme.loadingColorAuto') }}
+              </div>
+            </w-item-section>
+            <w-item-section side>
+              <div class="flex items-center">
+                <w-btn
+                  class="mr-2"
+                  padding="xs md"
+                  no-caps
+                  size="sm"
+                  :flat="!state.config.loadingColor"
+                  :color="state.config.loadingColor ? `primary` : `grey`"
+                  :aria-pressed="!state.config.loadingColor"
+                  :label="t(`admin.theme.loadingColorAuto`)"
+                  @click="setLoadingColorAuto" />
+                <w-btn
+                  class="mr-2"
+                  glossy
+                  padding="xs md"
+                  no-caps
+                  size="sm"
+                  :style="`background-color: ` + (state.config.loadingColor || `#757575`) + `;`"
+                  text-color="white">
+                  <w-icon class="mr-2" name="la:fill" size="xs" />
+                  <span>{{ t('admin.theme.pickColor') }}</span>
+                  <w-menu><w-color-picker v-model="state.config.loadingColor" /></w-menu>
+                </w-btn>
+              </div>
+            </w-item-section>
+          </w-item>
+          <w-separator class="my-2" inset />
+          <w-item>
+            <blueprint-icon icon="timer" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.theme.loadingSpeed`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.theme.loadingSpeedHint`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section>
+              <w-slider
+                v-model="state.config.loadingSpeed"
+                :min="50"
+                :max="200"
+                :step="10"
+                color="primary"
+                :label-value="state.config.loadingSpeed + `%`"
+                label
+                markers
+                :aria-label="t(`admin.theme.loadingSpeed`)" />
+            </w-item-section>
+          </w-item>
+          <!--
+            The draft on the two backdrops it is drawn over: the full-screen overlay, which is the same
+            dark veil in both themes, and the header in the draft header color. Each passes the color the
+            real place uses when the color is automatic, so the preview needs no dark mode rule. Keyed on
+            the preset so that a new pick starts its animation from the beginning.
+          -->
+          <w-card-section>
+            <div
+              class="grid grid-cols-2 gap-2"
+              role="figure"
+              :aria-label="t(`admin.theme.loadingPreview`)">
+              <div class="flex h-20 items-center justify-center rounded bg-black/75">
+                <w-loading-animation
+                  :key="`overlay-` + state.config.loadingAnimation"
+                  size="32px"
+                  class="text-white"
+                  :preset="state.config.loadingAnimation"
+                  :color="state.config.loadingColor"
+                  :speed="state.config.loadingSpeed" />
+              </div>
+              <div
+                class="flex h-20 items-center justify-center rounded"
+                :style="{
+                  backgroundColor: state.config.colorHeader,
+                  color: state.config.colorAccent
+                }">
+                <w-loading-animation
+                  :key="`header-` + state.config.loadingAnimation"
+                  size="20px"
+                  :preset="state.config.loadingAnimation"
+                  :color="state.config.loadingColor"
+                  :speed="state.config.loadingSpeed" />
+              </div>
+            </div>
+          </w-card-section>
+        </w-card>
+        <!-- ----------------------- -->
         <!-- Accessibility -->
         <!-- ----------------------- -->
         <w-card class="mt-4 pb-2">
@@ -416,6 +546,7 @@ import { useFlagsStore } from '@/stores/flags'
 import { useSiteStore } from '@/stores/site'
 
 import { loadCodeBlocksTheme } from '@/helpers/codeBlocksTheme'
+import { LOADING_PRESETS } from '@/components/shared/WLoadingAnimation.vue'
 
 import { toMerged } from 'es-toolkit/object'
 import { startCase } from 'es-toolkit/string'
@@ -471,6 +602,9 @@ function defaultConfig() {
     showPageProgress: true,
     pageTransitions: true,
     underlineLinks: false,
+    loadingAnimation: 'ring',
+    loadingColor: '',
+    loadingSpeed: 100,
     baseFont: 'roboto',
     contentFont: 'roboto'
   }
@@ -482,6 +616,11 @@ const state = reactive({
 })
 
 const colorKeys = ['primary', 'secondary', 'accent', 'header', 'sidebar']
+
+// -> Computed so the labels follow the interface locale if it changes while the screen is open
+const loadingPresetOptions = computed(() =>
+  LOADING_PRESETS.map((key) => ({ label: t(`admin.theme.loadingPreset.${key}`), value: key }))
+)
 
 // -> Computed so the labels follow the interface locale if it changes while the screen is open
 const widthOptions = computed(() => [
@@ -857,6 +996,16 @@ function resetCodeBlocks() {
   state.config.codeBlocksTheme = 'github-dark'
 }
 
+function resetLoadingAnimation() {
+  state.config.loadingAnimation = 'ring'
+  state.config.loadingColor = ''
+  state.config.loadingSpeed = 100
+}
+
+function setLoadingColorAuto() {
+  state.config.loadingColor = ''
+}
+
 async function load() {
   state.loading++
   loading.show()
@@ -898,6 +1047,9 @@ async function save() {
       showPageProgress: state.config.showPageProgress,
       pageTransitions: state.config.pageTransitions,
       underlineLinks: state.config.underlineLinks,
+      loadingAnimation: state.config.loadingAnimation,
+      loadingColor: state.config.loadingColor,
+      loadingSpeed: state.config.loadingSpeed,
       baseFont: state.config.baseFont,
       contentFont: state.config.contentFont
     }

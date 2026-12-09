@@ -328,6 +328,9 @@ class Sites {
           showPageProgress: true,
           pageTransitions: true,
           underlineLinks: false,
+          loadingAnimation: 'ring',
+          loadingColor: '',
+          loadingSpeed: 100,
           baseFont: 'roboto',
           contentFont: 'roboto'
         },
@@ -887,6 +890,9 @@ class Sites {
           showPageProgress: true,
           pageTransitions: true,
           underlineLinks: false,
+          loadingAnimation: 'ring',
+          loadingColor: '',
+          loadingSpeed: 100,
           baseFont: 'roboto',
           contentFont: 'roboto'
         },

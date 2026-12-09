@@ -57,6 +57,18 @@ to the backend on **3000**, so the backend must be running too.
   The site store holds the default (`poweredBy: true`) and `applySiteInfo` spreads the response over
   it, the General screen's `defaultConfig()` does the same, and readers test `!== false`; the key
   reaches a stored site on its first save. Add a migration only if some reader has no default.
+- **The loading animation is a per-site theme setting**: `theme.loadingAnimation` (a preset key,
+  default `ring`), `loadingColor` (a six-digit hex, or empty for automatic) and `loadingSpeed` (50 to
+  200, a percentage of the preset's own pace), set under Admin → Theme with `manage:theme`.
+  `WLoadingAnimation` is the only component that draws it, and only two places use it: the page load
+  indicator in `HeaderNav.vue` and the full-screen `WLoadingOverlay`. Automatic is the class at the
+  call site (`text-accent`, `text-white`). Every other spinner — buttons, tables, dialogs, side
+  panels, `LoadingGeneric`, the admin header in `AdminLayout` — stays the fixed `WSpinner`, as does
+  the progress bar. No migration writes the keys: the site store and `AdminTheme`'s `defaultConfig()`
+  hold the defaults, the same reasoning as the feature flags above. A new preset needs its key in
+  `LOADING_PRESETS` and in the schema enum in `backend/api/schemas/site.ts`, a label under
+  `admin.theme.loadingPreset.<key>`, and a check that reduced motion still slows it to a 2s cycle
+  and never stops it.
 - State lives in Pinia option stores. For utilities and dates use `es-toolkit` and `Temporal` — see
   [Utilities and dates](../CLAUDE.md#utilities-and-dates).
 

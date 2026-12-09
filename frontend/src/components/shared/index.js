@@ -42,6 +42,7 @@ import WItemSection from './WItemSection.vue'
 import WLayout from './WLayout.vue'
 import WLinearProgress from './WLinearProgress.vue'
 import WList from './WList.vue'
+import WLoadingAnimation from './WLoadingAnimation.vue'
 import WMenu from './WMenu.vue'
 import WPage from './WPage.vue'
 import WPageContainer from './WPageContainer.vue'
@@ -104,6 +105,7 @@ export const sharedComponents = {
   WLayout,
   WLinearProgress,
   WList,
+  WLoadingAnimation,
   WMenu,
   WPage,
   WPageContainer,

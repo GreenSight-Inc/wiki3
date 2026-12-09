@@ -25,7 +25,13 @@
       <w-toolbar style="height: 64px">
         <w-space />
         <transition name="syncing">
-          <w-spinner v-show="commonStore.routerLoading" size="20px" class="text-accent" />
+          <w-loading-animation
+            v-show="commonStore.routerLoading"
+            size="20px"
+            class="text-accent"
+            :preset="siteStore.theme.loadingAnimation"
+            :color="siteStore.theme.loadingColor"
+            :speed="siteStore.theme.loadingSpeed" />
         </transition>
         <!--
           The two halves of the right-hand group collapse at different widths, so they are separate tests

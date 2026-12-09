@@ -7,7 +7,12 @@
         role="status"
         aria-live="polite"
         :aria-label="content.message || t('common.loading')">
-        <w-spinner size="32px" class="text-white" />
+        <w-loading-animation
+          size="32px"
+          class="text-white"
+          :preset="siteStore.theme.loadingAnimation"
+          :color="siteStore.theme.loadingColor"
+          :speed="siteStore.theme.loadingSpeed" />
         <p v-if="content.message" class="w-loading-message">{{ content.message }}</p>
         <p v-if="content.caption" class="w-loading-caption">{{ content.caption }}</p>
       </div>
@@ -18,7 +23,8 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import { content, isActive } from '@/composables/loading'
-import WSpinner from './WSpinner.vue'
+import { useSiteStore } from '@/stores/site'
+import WLoadingAnimation from './WLoadingAnimation.vue'
 
 /**
  * Full-screen blocking loader. Mounted once, in App.vue; driven by `loading.show()` / `.hide()`.
@@ -29,6 +35,10 @@ import WSpinner from './WSpinner.vue'
  * `aria-label` is the message where there is one: the generic "Loading..." would otherwise be
  * announced INSTEAD of the contents, a label on a live region standing in for what it labels.
  */
+
+// STORES
+
+const siteStore = useSiteStore()
 
 // I18N
 

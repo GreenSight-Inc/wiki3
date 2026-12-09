@@ -591,6 +591,39 @@ export async function registerSchemas(app: FastifyInstance): Promise<void> {
             description:
               "Underline every link in page content for every reader of the site, regardless of what each reader's own Underline Links setting says."
           },
+          loadingAnimation: {
+            type: 'string',
+            description:
+              'The animation drawn in the header while a page loads and in the full-screen overlay while a page saves. `ring` is the plain spinner.',
+            enum: [
+              'ring',
+              'atom',
+              'orbit',
+              'radar',
+              'half-circle',
+              'hollow-dots',
+              'scaling-squares',
+              'swapping-squares',
+              'fulfilling-square',
+              'semipolar',
+              'flower',
+              'trinity-rings'
+            ]
+          },
+          loadingColor: {
+            type: 'string',
+            description:
+              'A six-digit hex color for the loading animation, or an empty string to keep the colors of the place it is drawn in: the accent in the header, white in the overlay.',
+            pattern: '^(#[0-9a-fA-F]{6})?$',
+            maxLength: 7
+          },
+          loadingSpeed: {
+            type: 'integer',
+            description:
+              "The pace of the loading animation as a percentage of the preset's own: 200 is twice as fast, 50 half as fast. Readers who ask for reduced motion always see a slow animation.",
+            minimum: 50,
+            maximum: 200
+          },
           baseFont: {
             type: 'string'
           },

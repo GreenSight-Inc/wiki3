@@ -1,0 +1,18 @@
+{
+  "name": "wiki3-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end suite of the GreenSight fork. Not a workspace of the wiki.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node bin/run.mjs",
+    "test:unit": "node --test \"unit/*.test.mjs\""
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "puppeteer-core": "26.1.0"
+  }
+}

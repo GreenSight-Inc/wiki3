@@ -3,7 +3,7 @@ export const meta = {
   description:
     'Build an OpenSpec change: implement -> review loop, then the local verification gate on the changed files with bounded fix rounds',
   whenToUse:
-    'Deterministic delivery of one OpenSpec change in the wiki3 repository with the local verification gate (backend type check, oxlint for backend and frontend, oxfmt on changed files, frontend build, blocks build, schema migration, locale JSON, secret scan, untracked config, openspec validate, and a throwaway instance test only when tasks.md asks for one). Never touches a running dev instance, its database, a deployed wiki, a container registry, or AWS, and never commits.',
+    'Deterministic delivery of one OpenSpec change in the wiki3 repository with the local verification gate (backend type check, oxlint for backend and frontend, oxfmt on changed files, frontend build, blocks build, schema migration, locale JSON, secret scan, untracked config, openspec validate, and the e2e suite when tasks.md asks for an instance test or the change touches dev/e2e/). Never touches a running dev instance, its database, a deployed wiki, a container registry, or AWS, and never commits.',
   phases: [
     {
       title: 'Resolve',
@@ -103,7 +103,8 @@ const CHECKS = [
   },
   {
     id: 'secret-scan',
-    command: "git grep -nE 'AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'",
+    command:
+      "git grep -nE 'AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'",
     expected:
       'prints nothing and exits 1. A printed line is a possible secret and is a fail. Exit 2 or higher is a fail too.',
     target: 'a Git repository at the root (.git/)',
@@ -125,6 +126,17 @@ const CHECKS = [
     target: 'openspec/',
     tool: 'openspec',
     install: 'npm install -g @fission-ai/openspec (the user runs it)'
+  },
+  {
+    id: 'e2e-suite',
+    command: 'node dev/e2e/bin/run.mjs',
+    expected:
+      'exit 0 and a last line E2E-RESULT with fail=0. Exit 3 is advisory, and its E2E-ADVISORY line names the user-run fix. Exit 1 is a fail.',
+    target:
+      'tasks.md asks for an instance test, or the changed files include dev/e2e/. Otherwise the check has no target',
+    tool: 'dev/e2e/node_modules/.bin, Docker, and the stack images',
+    install:
+      'cd dev/e2e && npm ci, and the user-run setup of design D15 of change 17 (the user runs the pulls and the build)'
   }
 ]
 
@@ -154,12 +166,15 @@ const SAFETY_RULES =
   'Never run a command against a deployed wiki, a container registry, or an AWS account. ' +
   'Never run git push, git tag, or git commit. Never use the gh CLI. Never archive an OpenSpec change. ' +
   'Prepare such a step as an exact command for the user and do not run it. ' +
-  'Never put a password, API key, access token, OAuth client secret, or private key into a tracked file. '
+  'Never put a password, API key, access token, OAuth client secret, or private key into a tracked file. ' +
+  'Never start the wiki except through dev/e2e/. Never act on a Compose project other than wiki3-e2e. ' +
+  'Never pull or build an image. Never send a request to a wiki other than localhost:3010 or 127.0.0.1:3380. '
 
 const CHECK_RULES =
   'Rules for every check: run it from the repository root. The cd in a command applies to that command only. ' +
   'Record the exact command, the exit code, and the output. Trim output over 60 lines to the first and last 20 lines. ' +
   'A missing tool is not a failure of the change. Do NOT install anything and do NOT run npm install or npm ci. ' +
+  'The one exception: the start of the test stack can run npm ci inside the package volume of the stack, never on the host. ' +
   'Report the check as "advisory" and name the install step. ' +
   'A missing target is not a failure either. Report that check as "skipped" and say why. ' +
   'For oxfmt-check, run the file-list command first, pass only the files it prints, and record the command you actually ran. ' +
@@ -196,6 +211,8 @@ const RESOLVE_SCHEMA = {
     candidates: { type: 'array', items: { type: 'string' } },
     untickedTasks: { type: 'integer' },
     userRunGate: { type: ['string', 'null'] },
+    userPrerequisites: { type: 'array', items: { type: 'string' } },
+    onlyUserSteps: { type: 'boolean' },
     note: { type: 'string' }
   }
 }
@@ -316,6 +333,9 @@ const [resolved, baseline] = await parallel([
         'Then read openspec/changes/<change>/tasks.md. Set untickedTasks to the number of "- [ ]" lines. ' +
         'If the FIRST task in the file is unticked and starts with the marker "user-run:", it is a go or no-go gate that only the user can run. ' +
         'Set userRunGate to the full text of that task. Otherwise set userRunGate to null. ' +
+        'A group headed "User prerequisites" holds user steps that a later agent task needs. ' +
+        'When every task above the first such group with an unticked task is ticked, set userPrerequisites to the full text of each unticked task in that group. Otherwise set it to an empty list. ' +
+        'Set onlyUserSteps to true when every unticked task sits in the last group of the file, headed "User steps". Otherwise set it to false. ' +
         'Do not edit any file. Return the structured result only.',
       { label: 'resolve-change', phase: 'Resolve', schema: RESOLVE_SCHEMA, effort: 'low' }
     ),
@@ -356,6 +376,25 @@ if (resolved.userRunGate) {
     reason:
       'the first task of this change is a user-run gate that is not ticked - the user runs it and records go or no-go first',
     userRunGate: resolved.userRunGate
+  }
+}
+if ((resolved.userPrerequisites ?? []).length > 0) {
+  // An unticked prerequisite stops the run the way a gate does: the next agent task needs it.
+  return {
+    status: 'needs-input',
+    change,
+    reason:
+      'an unticked task in a group User prerequisites blocks the next agent task - the user runs it first',
+    userPrerequisites: resolved.userPrerequisites
+  }
+}
+if (resolved.onlyUserSteps) {
+  // A change with only user steps left counts as built. Neither this workflow nor the agent runs them.
+  return {
+    status: 'needs-input',
+    change,
+    reason:
+      'only the group User steps is left - the change counts as built. The user runs those steps. Use the spec-finalizer agent to verify, sync, and archive it.'
   }
 }
 if (resolved.untickedTasks === 0) {
@@ -457,8 +496,9 @@ await agent(
     'For a stored shape change, edit backend/db/schema.ts, run "npm run db-generate -- --name=<kebab-name>" in backend/, and read the generated SQL. ' +
     'If a route needs a global permission that does not exist, stop that task and put the question for the maintainer in your report. ' +
     'A task that starts with the marker "user-run:" belongs to the user. Do not run it and do not tick it. Put its exact command in your report. ' +
-    'A throwaway instance is allowed only when tasks.md asks for one. Follow .claude/skills/throwaway-instance/SKILL.md, use its own database, and tear it down. ' +
-    'It needs Node.js 26. When "node --version" is older and no dev container is available, leave that task unticked and say so. ' +
+    'Start a wiki only through dev/e2e/bin/up.mjs or dev/e2e/bin/run.mjs, which use their own database and stop it again. ' +
+    'For an instance test, add or extend a check file under dev/e2e/checks/ instead of a scratch script, and run the check e2e-suite: node dev/e2e/bin/run.mjs. ' +
+    'When it exits 3 for a missing image, leave that task unticked and name the user-run command from its E2E-ADVISORY line. ' +
     'Tick a task only after its check passes with real output. ' +
     SAFETY_RULES +
     'Report the files you touched, the checks you ran by id with their real output, the user-run commands, and the residual risks.',
@@ -509,14 +549,14 @@ const gatePrompt = (round) =>
   'A check gates when it was skipped at baseline, has a target now, and fails, because the change created the target (reason "new-target-failure"). ' +
   'oxfmt-check gates on every file the change touched, even when the format defect is older than the change (reason "touched-file-format"). ' +
   'Any other check that fails identically to its baseline does NOT gate. An advisory check never gates.\n' +
-  '(5) Add a throwaway instance test only when openspec/changes/' +
+  '(5) Run the check e2e-suite only when openspec/changes/' +
   change +
-  '/tasks.md asks for one. ' +
-  'Follow .claude/skills/throwaway-instance/SKILL.md: its own database, config.test.yml, port 3010, and the teardown. ' +
-  'Always run the teardown, even after a failure. Never use the dev instance or its database. Treat a failure as gating (reason "instance-failure"). ' +
-  'The instance needs Node.js 26. When "node --version" is older and no dev container is available, ' +
-  'report the test as "advisory" under the id "throwaway-instance", say why, and put the steps for the user in notes. ' +
-  'When tasks.md asks for no instance test, do not boot the backend at all.\n' +
+  '/tasks.md asks for an instance test, or when the scope holds a file under dev/e2e/. Otherwise mark it "skipped". ' +
+  'Run the check e2e-suite: node dev/e2e/bin/run.mjs. It starts, seeds, checks, and stops the test stack itself, even after a failure. ' +
+  'Never use the dev instance or its database. A failed check is gating (reason "instance-failure"). ' +
+  'Exit 3 is "advisory" under the id e2e-suite. Put its E2E-ADVISORY line, with the user-run fix it names, in notes. ' +
+  'Set instanceTestRan to true only when the suite ran its checks. ' +
+  'When the check has no target, do not start the wiki at all.\n' +
   '(6) If the baseline was not captured, treat every finding as advisory: verdict pass, findings in notes.\n' +
   'The verdict is fail when at least one check gates. Otherwise the verdict is pass. ' +
   'For each gating failure include the exact command, its output, and the file it points at. ' +

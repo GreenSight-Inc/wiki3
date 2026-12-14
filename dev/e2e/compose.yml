@@ -1,0 +1,121 @@
+# The test stack of the end-to-end suite. See .claude/rules/e2e-harness.md.
+#
+# Every call names the project and the file: docker compose -p wiki3-e2e -f dev/e2e/compose.yml ...
+# No service sets container_name, so nothing here can collide with wiki3-db or another project.
+# Every image carries an exact tag. The suite never pulls or builds: --no-build and --pull never.
+name: wiki3-e2e
+
+services:
+  wiki:
+    profiles: ['source']
+    image: wiki3-e2e/node:26.15.0
+    build:
+      context: .
+      dockerfile: stack/Dockerfile
+    environment:
+      CONFIG_FILE: dev/e2e/stack/wiki.yml
+    volumes:
+      - ../..:/repo:ro
+      - backend-modules:/repo/backend/node_modules
+      - wiki-data:/wiki-data
+    ports:
+      - '127.0.0.1:3010:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+      mail:
+        condition: service_healthy
+      silent:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/_api/bootstrap').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
+      start_interval: 2s
+
+  wiki-release:
+    profiles: ['release']
+    image: wiki3-e2e/wiki-release:local
+    build:
+      context: ../..
+      dockerfile: dev/build/Dockerfile
+    environment:
+      DB_HOST: db
+      DB_USER: wikitest
+      DB_PASS: ''
+      DB_NAME: wikitest
+      DB_SSL: 'false'
+    ports:
+      - '127.0.0.1:3010:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+      mail:
+        condition: service_healthy
+      silent:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/_api/bootstrap').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
+      start_interval: 2s
+
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: wikitest
+      POSTGRES_DB: wikitest
+      # The database publishes no port, so only the stack network reaches it.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'wikitest', '-d', 'wikitest']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mail:
+    image: axllent/mailpit:v1.34.1
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 'true'
+      MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
+    ports:
+      - '127.0.0.1:8125:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  silent:
+    image: wiki3-e2e/node:26.15.0
+    entrypoint: ['tini', '--']
+    command: ['node', 'dev/e2e/stack/silent.mjs']
+    volumes:
+      - ../..:/repo:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s = require('net').connect(2600, '127.0.0.1', () => { s.destroy(); process.exit(0) }); s.on('error', () => process.exit(1))"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  wiki-data:
+  backend-modules:
+    external: true
+    name: wiki3-e2e-backend-modules

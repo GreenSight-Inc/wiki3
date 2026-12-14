@@ -1,7 +1,7 @@
 # staged-people-lists Specification
 
 ## Purpose
-TBD - created by archiving change 13-add-staged-people-list-editing. Update Purpose after archive.
+Lets an editor collect additions and removals in the people lists of Page Properties. The editor applies or discards them together, before anything is stored.
 
 ## Requirements
 

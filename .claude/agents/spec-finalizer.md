@@ -42,8 +42,9 @@ Use Claude Sonnet (`sonnet`) for this workflow and any delegated work.
   - For each active change, run `openspec status --change "<name>" --json`.
   - Mark a change as "finished" when:
     - all artifacts are `done`, and
-    - `tasks.md` exists and has no `- [ ]` items, or there is no `tasks.md` (treat as finished with a note).
-  - A task marked as user-run counts as done only when the user confirmed it or the tasks file records the result. User-run steps are `git push`, `git tag`, and any command against a deployed wiki, a container registry, or an AWS account.
+    - `tasks.md` exists and every unticked `- [ ]` item sits in its last group, `User steps`, or there is no `tasks.md` (treat as finished with a note).
+  - An unticked user-run gate, or an unticked task in a group `User prerequisites`, means the change is not finished.
+  - A user-run task counts as done only when the user confirmed it or the tasks file records the result. User-run steps are `git push`, `git tag`, and any command against a deployed wiki, a container registry, or an AWS account.
   - A conditional change whose gate recorded a no-go is not finished. Report it as dropped and leave it for the user to remove or archive.
 - If no finished changes are found, stop and report that nothing is ready.
 
@@ -66,9 +67,10 @@ Use Claude Sonnet (`sonnet`) for this workflow and any delegated work.
 | blocks-build | `cd blocks && npm run build` | exit 0, runs only when the change touches `blocks/` |
 | schema-migration | `git status --porcelain -- backend/db/migrations/` | at least one new directory when `backend/db/schema.ts` changed, and its name does not end in `_scarlett` |
 | locale-json | `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'` | exit 0, no output |
-| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'` | prints nothing, exit 1 |
+| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'` | prints nothing, exit 1 |
 | untracked-config | `git ls-files config.yml config.test.yml data-test build.json` | prints nothing |
 | openspec-validate | `openspec validate --all` | exit 0 |
+| e2e-suite | `node dev/e2e/bin/run.mjs` | exit 0 and `E2E-RESULT` with `fail=0`. Two cases make it run: tasks.md asks for an instance test, or the change touches `dev/e2e/`. Exit 3 is advisory |
 
 - The `\|` in the table stands for a plain `|` in the shell command.
 - Every command runs from the repository root. The `cd` in a command applies to that command only.
@@ -96,6 +98,7 @@ Use Claude Sonnet (`sonnet`) for this workflow and any delegated work.
   - Record which checks ran and which were skipped or advisory.
   - Move each durable fact the change settled into the rule file of its subsystem under `.claude/rules/` or the design under `dev/specs/`. If the subsystem has no rule file, say so in the archive summary.
   - If the change settled no durable fact, say so in the archive summary.
+  - List each unticked task of the group `User steps` in the archive summary as left to the user.
 
 ## Execution Rules
 - Process multiple changes sequentially, in the order of their number prefix, to keep state and reporting clear.

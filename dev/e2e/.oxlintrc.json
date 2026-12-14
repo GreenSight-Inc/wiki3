@@ -1,0 +1,15 @@
+{
+  "$schema": "../../backend/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "unicorn", "oxc"],
+  "env": {
+    "node": true,
+    "browser": true
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-undef": "error"
+  },
+  "ignorePatterns": ["node_modules/**", "out/**"]
+}

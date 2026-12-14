@@ -6,12 +6,13 @@ Workflow scripts live in this directory. They run through the Claude Code `Workf
 
 Every script follows these rules. The user runs each step in this list. The agent prepares the exact command and reads the result.
 
-- A script never touches a running dev instance or its database. The repair script never boots the backend at all. The delivery script boots a throwaway instance on its own database, and only when `tasks.md` of the change asks for one.
+- A script never touches a running dev instance or its database. The repair script never starts a wiki at all. The delivery script starts the test stack of `dev/e2e/` through the check `e2e-suite`. Two cases make it run: `tasks.md` asks for an instance test, or the change touches `dev/e2e/`.
+- A script never starts the wiki except through `dev/e2e/`. It never acts on a Compose project other than `wiki3-e2e`, and it never pulls or builds an image. It sends requests only to `localhost:3010` or `127.0.0.1:3380`.
 - A script never runs a command against a deployed wiki, a container registry, or an AWS account.
 - A script never runs `git push`, `git tag`, or `git commit`.
 - A script never uses the `gh` CLI.
 - A script never archives an OpenSpec change.
-- A script never installs a tool or a dependency.
+- A script never installs a tool or a dependency. The one exception is the start of the test stack, which can run `npm ci` inside the package volume of the stack, never on the host.
 - A script never puts a secret into a tracked file. A script never prints the contents of `tmp/`, `config.yml`, or a token.
 
 A step on the laptop against the working copy is not a user-run step.
@@ -30,9 +31,10 @@ Both scripts run the local check set that `openspec/config.yaml` and the agents 
 | `blocks-build` | `cd blocks && npm run build` | Every block builds. |
 | `schema-migration` | `git status --porcelain -- backend/db/migrations/` | A change to `backend/db/schema.ts` comes with a new, named migration. |
 | `locale-json` | `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'` | The source strings file is valid JSON. |
-| `secret-scan` | `git grep -nE 'AKIA[0-9A-Z]{16}\|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'` | No tracked file holds an AWS access key or a private key. A pass prints nothing and exits 1. |
+| `secret-scan` | `git grep -nE 'AKIA[0-9A-Z]{16}\|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'` | No tracked file holds an AWS access key or a private key. A pass prints nothing and exits 1. |
 | `untracked-config` | `git ls-files config.yml config.test.yml data-test build.json` | No local configuration file is tracked. A pass prints nothing. |
 | `openspec-validate` | `openspec validate --all` | The OpenSpec specs and changes are valid. |
+| `e2e-suite` | `node dev/e2e/bin/run.mjs` | Exit 0 and `E2E-RESULT` with `fail=0`. Two cases make it run: tasks.md asks for an instance test, or the change touches `dev/e2e/`. Exit 3 is advisory. The repair script always skips it. |
 
 The `\|` in the table stands for a plain `|` in the shell command.
 
@@ -62,6 +64,8 @@ This script builds one OpenSpec change. It is the deterministic twin of the `fea
 
 Without a change name, the script picks the active change with the lowest number prefix that still has an unticked task. When the first task of that change is an unticked `user-run:` gate, the script stops with `status: needs-input` and returns the gate text. A conditional change does not start before its gate records a go.
 
+A task list ends with a group headed `User steps`. A group headed `User prerequisites` holds a pull, a build, or another user step that a later agent task needs. The script stops at such a group with `status: needs-input` when the group has an unticked task. It stops there only after the agent tasks above the group are done. When every unticked task sits in the group `User steps`, the change counts as built. The script stops with `status: needs-input`, and the user runs those steps.
+
 The working tree can be dirty. The uncommitted code of several changes can share one file. The implementer builds on the lines of its own change and leaves the lines of another change alone. The baseline records `git status --short`, so the report can tell old edits from new ones.
 
 The gate compares each check with the baseline. The changed-file scope is the diff from the merge base with `origin/scarlett`, plus staged, unstaged, and untracked files. A check gates in these cases:
@@ -71,7 +75,7 @@ The gate compares each check with the baseline. The changed-file scope is the di
 - It was skipped at baseline, has a target now, and fails.
 - It is `oxfmt-check` and it names a file the change touched, even when the format defect is older than the change.
 
-Any other failure that is identical to its baseline never gates the change. The gate runs `blocks-build` only when the scope holds a file under `blocks/`. For a scope of documentation only (`*.md`, `openspec/**`, `.claude/**`), the gate runs `secret-scan`, `untracked-config`, and `openspec-validate` only. The gate adds a throwaway instance test only when `tasks.md` asks for one, and it follows the `throwaway-instance` skill. On a machine without Node.js 26 and without the dev container, that test is advisory.
+Any other failure that is identical to its baseline never gates the change. The gate runs `blocks-build` only when the scope holds a file under `blocks/`. For a scope of documentation only (`*.md`, `openspec/**`, `.claude/**`), the gate runs `secret-scan`, `untracked-config`, and `openspec-validate` only. The gate runs the check `e2e-suite`, `node dev/e2e/bin/run.mjs`, in two cases: `tasks.md` asks for an instance test, or the scope holds a file under `dev/e2e/`. A failed check gates with the reason `instance-failure`. Exit 3 is advisory, and its `E2E-ADVISORY` line names the user-run fix. The test stack brings Node.js 26, so an older Node.js on the host is no reason to skip it.
 
 Invoke it with `Workflow({name: "feature-delivery-verification-gated", args: {...}})`, or ask the agent to "run the feature-delivery-verification-gated workflow". A bare string `args` is the change name.
 
@@ -87,7 +91,7 @@ Invoke it with `Workflow({name: "feature-delivery-verification-gated", args: {..
 | `done-unverified` | No critical issue remains, but the baseline was not captured or the gate returned no verdict. Nothing is proven. |
 | `done-with-residual-failures` | Some gating failures remain after the fix rounds. |
 | `blocked` | A review still has a critical issue after `maxReviewRounds`, or a review returned no verdict. |
-| `needs-input` | No unambiguous change, an unticked `user-run:` gate as the first task, or a change with every task ticked. |
+| `needs-input` | No unambiguous change, or an unticked `user-run:` gate as the first task. An unticked task in a group `User prerequisites`. A change with only the group `User steps` left, or with every task ticked. |
 
 The script never ticks or runs a `user-run:` task, never commits, and never archives. Commit the change on its own with `git add -p`. The `spec-finalizer` agent archives it.
 

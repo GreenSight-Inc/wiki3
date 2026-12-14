@@ -112,9 +112,10 @@ The check set (ids and commands, from the repository root):
 | blocks-build | `cd blocks && npm run build` | exit 0, runs only when the change touches `blocks/` |
 | schema-migration | `git status --porcelain -- backend/db/migrations/` | at least one new directory when `backend/db/schema.ts` changed, and its name does not end in `_scarlett` |
 | locale-json | `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'` | exit 0, no output |
-| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'` | prints nothing, exit 1 |
+| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'` | prints nothing, exit 1 |
 | untracked-config | `git ls-files config.yml config.test.yml data-test build.json` | prints nothing |
 | openspec-validate | `openspec validate --all` | exit 0 |
+| e2e-suite | `node dev/e2e/bin/run.mjs` | exit 0 and `E2E-RESULT` with `fail=0`. Two cases make it run: tasks.md asks for an instance test, or the change touches `dev/e2e/`. Exit 3 is advisory |
 
 - The `\|` in the table stands for a plain `|` in the shell command.
 - Every command runs from the repository root. The `cd` in a command applies to that command only.

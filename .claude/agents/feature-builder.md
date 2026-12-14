@@ -50,9 +50,10 @@ The check set (ids and commands, from the repository root):
 | blocks-build | `cd blocks && npm run build` | exit 0, runs only when the change touches `blocks/` |
 | schema-migration | `git status --porcelain -- backend/db/migrations/` | at least one new directory when `backend/db/schema.ts` changed, and its name does not end in `_scarlett` |
 | locale-json | `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'` | exit 0, no output |
-| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'` | prints nothing, exit 1 |
+| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'` | prints nothing, exit 1 |
 | untracked-config | `git ls-files config.yml config.test.yml data-test build.json` | prints nothing |
 | openspec-validate | `openspec validate --all` | exit 0 |
+| e2e-suite | `node dev/e2e/bin/run.mjs` | exit 0 and `E2E-RESULT` with `fail=0`. Two cases make it run: tasks.md asks for an instance test, or the change touches `dev/e2e/`. Exit 3 is advisory |
 
 - The `\|` in the table stands for a plain `|` in the shell command.
 - Every command runs from the repository root. The `cd` in a command applies to that command only.
@@ -72,6 +73,8 @@ Workflow:
   - If multiple active changes exist, select the lowest number prefix that still has unticked tasks.
   - If the user context points at another change and the choice is ambiguous, ask one focused question with candidate change names.
 - Read `tasks.md` of the change. If its first task is a `user-run:` gate that is not ticked, stop and hand the gate command to the user. A conditional change does not start before its gate records a go.
+- An unticked task in a group headed `User prerequisites` stops the run in the same way, once every agent task before that group is done. Hand its commands to the user.
+- A change whose only unticked tasks sit in the last group, `User steps`, counts as built. Do not run or tick a user-run task. Report the user steps as left to the user.
 - Announce: `Using change: <name>`.
 
 2) Capture the verification baseline
@@ -93,6 +96,7 @@ Workflow:
   - the Do not add list in `openspec/config.yaml`,
   - the requirement never to run a user-run step (`git push`, `git tag`, any command against a deployed wiki, a container registry, or an AWS account) and to hand those steps to the user instead,
   - the requirement never to touch a running dev instance or its database,
+  - the requirement to start a wiki only through `dev/e2e/bin/up.mjs` or `dev/e2e/bin/run.mjs`, and to add or extend a check file under `dev/e2e/checks/` instead of a scratch script,
   - the requirement to report files touched, checks run by id with real output, and residual risks.
 
 4) Delegate review
@@ -122,7 +126,7 @@ Workflow:
 - The gate fails when a check that passed at baseline now fails. It also fails when a check that failed at baseline now fails differently because of the change. A check that failed identically at baseline does not gate.
 - A check that was skipped at baseline and has a target now runs. Its failure gates the change, because the change created the target.
 - `oxfmt-check` gates on every file the change touched, even when the formatting defect is older than the change. A touched file is formatted.
-- Add a throwaway instance test only when `tasks.md` asks for one. Follow the `throwaway-instance` skill. If the machine has no Node.js 26 and no dev container, mark the test advisory rather than failed, and hand the steps to the user.
+- Run the check `e2e-suite` only when `tasks.md` asks for an instance test, or when the changed files include `dev/e2e/`. The command is `node dev/e2e/bin/run.mjs`. Exit 3 is advisory under `e2e-suite`, and its `E2E-ADVISORY` line names the user-run fix. A failed check maps to the reason `instance-failure`. The stack brings Node.js 26, so an older Node.js on the host is no reason to skip it. A missing image leaves the task unticked and names the user-run command.
 - If the scope is documentation-only (`*.md`, `openspec/**`, `.claude/**`), run `secret-scan`, `untracked-config`, and `openspec-validate` only. Note the other checks as skipped.
 - If the baseline is missing or was not captured, treat the gate as advisory: report the findings and do not loop.
 
@@ -151,6 +155,7 @@ Guardrails:
 - Keep the workflow deterministic: baseline -> implement -> review -> fix critical -> verification gate -> fix.
 - Keep the workflow a DAG: every loop is counter-bounded with a forced exit edge (`i` caps at 5 to a blocker report, `r` caps at 3 to Residual Failures).
 - Never run a user-run step. Never touch a running dev instance, its database, or a deployed wiki.
+- Never start the wiki except through `dev/e2e/`. Never act on a Compose project other than `wiki3-e2e`. Never pull or build an image. Never send a request to a wiki other than `localhost:3010` or `127.0.0.1:3380`.
 - Never report a check as passed when it did not run. Advisory and skipped are honest outcomes. A false pass is not.
 - Never commit anything under `tmp/`, and never put a secret into a tracked file.
 - Do not archive OpenSpec changes in this workflow. Use `spec-finalizer` for that.

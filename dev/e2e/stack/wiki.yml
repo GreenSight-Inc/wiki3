@@ -1,0 +1,15 @@
+# The backend config file of the `wiki` service in the test stack (CONFIG_FILE=dev/e2e/stack/wiki.yml).
+#
+# The scratch database trusts its own network and publishes no port, so it has no password. The bind
+# address is inside the container: the host sees the wiki on 127.0.0.1:3010 only.
+port: 3000
+bindIP: 0.0.0.0
+db:
+  host: db
+  port: 5432
+  user: wikitest
+  pass: ''
+  db: wikitest
+  schema: wiki
+  ssl: false
+dataPath: /wiki-data

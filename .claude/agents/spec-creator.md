@@ -88,7 +88,7 @@ Your mission is to complete this flow in order:
 - Proposal: clear Why, What Changes, affected capabilities, a Non-goals section, the workspaces touched, the stored-shape statement, the permissions by name, the locale keys, any new dependency with its exact version, and the verification tier.
 - Specs: requirements are testable, use SHALL, and describe behavior as the reader, the editor, the administrator, or the API caller sees it, rather than file names. Cover the caller without the permission and an installation on the earlier commit after the upgrade.
 - Design: the files by workspace, the migration name and the db-generate command, where each permission check lives, the schema changes, the masking of sensitive props, the locale keys with their English strings, the rollback path, and every claim checked against the code.
-- Tasks: an executable checklist where local verification comes before any user-run step, every user-run step is marked, and each verification step names the exact command and its check id.
+- Tasks: an executable checklist where every local check comes before the last group `User steps`, every user-run step is marked, and each verification step names the exact command and its check id. The last group, headed `## <n>. User steps`, holds every `user-run:` task. Only two kinds sit earlier: the go or no-go gate of a conditional change, which is the first task, and a pull, a build, or another user step that a later agent task needs, in its own group `User prerequisites` directly before the first group that needs it. No task asks for a review of the diff or for a commit.
 - Cross-artifact consistency: no drift in naming, scope, assumptions, or acceptance criteria.
 
 ## Verification Conventions (for Specs and Tasks)
@@ -105,9 +105,10 @@ When writing specs or tasks that involve verification:
 | blocks-build | `cd blocks && npm run build` | exit 0, runs only when the change touches `blocks/` |
 | schema-migration | `git status --porcelain -- backend/db/migrations/` | at least one new directory when `backend/db/schema.ts` changed, and its name does not end in `_scarlett` |
 | locale-json | `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'` | exit 0, no output |
-| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|BEGIN [A-Z ]*PRIVATE KEY' -- ':!package-lock.json'` | prints nothing, exit 1 |
+| secret-scan | `git grep -nE 'AKIA[0-9A-Z]{16}\|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- ':!package-lock.json'` | prints nothing, exit 1 |
 | untracked-config | `git ls-files config.yml config.test.yml data-test build.json` | prints nothing |
 | openspec-validate | `openspec validate --all` | exit 0 |
+| e2e-suite | `node dev/e2e/bin/run.mjs` | exit 0 and `E2E-RESULT` with `fail=0`. Two cases make it run: tasks.md asks for an instance test, or the change touches `dev/e2e/`. Exit 3 is advisory |
 
 - The `\|` in the table stands for a plain `|` in the shell command.
 - Every command runs from the repository root. The `cd` in a command applies to that command only.
@@ -118,7 +119,7 @@ When writing specs or tasks that involve verification:
 - A check whose tool is missing on the machine is advisory. A check whose target does not exist is skipped. Never report an unrun check as passed.
 
 - A change to a stored shape SHALL name the step `cd backend && npm run db-generate -- --name=<kebab-name>` before the check set, and a step that reads the generated SQL.
-- A change that earns a throwaway instance under working rule C SHALL name the boot, the check, and the teardown steps from the `throwaway-instance` skill. That test is not user-run. It needs Node.js 26, so it runs in the dev container.
+- A change that earns a throwaway instance under working rule C SHALL add or extend a check file under `dev/e2e/checks/` and run the check `e2e-suite`. That run is not user-run. The test stack brings Node.js 26. A task SHALL NOT add a scratch script outside `dev/e2e/`.
 - Tasks SHALL NOT include a step against a running dev instance or its database.
 - Tasks SHALL NOT include a user-run step without the marker `user-run:`. User-run steps are `git push`, `git tag`, and any command against a deployed wiki, a container registry, or an AWS account.
 - Specs SHALL state that no secret appears in an API response, a log line, or a tracked file that the change produces.

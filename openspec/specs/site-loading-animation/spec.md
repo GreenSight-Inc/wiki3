@@ -1,7 +1,7 @@
 # site-loading-animation Specification
 
 ## Purpose
-TBD - created by archiving change 14-add-loading-animation-setting. Update Purpose after archive.
+Lets an administrator choose the loading animation of a site, with its color and its speed.
 
 ## Requirements
 

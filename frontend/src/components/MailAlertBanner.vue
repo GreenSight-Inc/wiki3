@@ -4,6 +4,7 @@
     class="mail-alert-banner rounded-none bg-negative text-white"
     dense
     inline-actions
+    stack-narrow
     role="alert">
     <template #avatar>
       <w-icon name="mdi:alert" size="sm" />

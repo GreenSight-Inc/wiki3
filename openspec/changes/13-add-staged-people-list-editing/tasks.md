@@ -68,14 +68,21 @@ Run these in order. A check whose target does not exist is skipped. A check whos
 
 This step is not user-run. It needs Node.js 26, so run it in the dev container. Follow `.claude/skills/throwaway-instance/SKILL.md`. Never touch the dev instance or its database.
 
-- [ ] 9.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest`. Run `cd frontend && npm run build`, then `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Wait for the listening line.
-- [ ] 9.2 Seed: script the API as the skill describes. Log in as the seeded admin and change the password. Create a page, two groups, and three users. Give one group a page rule with `read:pages` and `write:pages` on the site.
-- [ ] 9.3 Browser check on the Approvers section, with the screenshot method of the skill and a scratch `puppeteer-core` install. Expect these results. An added approver shows "new". A removed saved approver shows crossed out with "removing" and an Undo control. The caption reads "1 to add, 1 to remove. Not applied yet." Apply changes and Discard are disabled before any edit.
-- [ ] 9.4 Browser check of Apply and Discard. Apply sends one `PUT` to `…/sign-off` and no page `PATCH`. After it, the rows show no mark. Discard returns the saved rows. An add followed by a remove of the same entry clears the marks and disables both buttons.
-- [ ] 9.5 Browser check of a failure. Lock the page against edits through the API, then apply a staged edit. Expect the 423 message, the marks, and the staged edit unchanged.
-- [ ] 9.6 Browser check of the leave warning. Stage an edit and follow a sidebar link. Expect the unsaved-changes question. Close and reopen the panel with a staged edit and expect no question and the marks.
-- [ ] 9.7 Browser check of keyboard and dark mode. Tab to Undo and activate it with Enter. Expect focus to stay in the list. Repeat the staged display with the `body--dark` class and expect legible marks.
-- [ ] 9.8 Repeat 9.3 on the Watchers and Managed sections, which exist after changes 08 and 11. Expect the same behavior. Expect the managed switch to enable Apply changes with no entry counts in the caption.
+- [x] 9.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest`. Run `cd frontend && npm run build`, then `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Wait for the listening line.
+- [x] 9.2 Seed: script the API as the skill describes. Log in as the seeded admin and change the password. Create a page, two groups, and three users. Give one group a page rule with `read:pages` and `write:pages` on the site.
+- [x] 9.3 Browser check on the Approvers section, with the screenshot method of the skill and a scratch `puppeteer-core` install. Expect these results. An added approver shows "new". A removed saved approver shows crossed out with "removing" and an Undo control. The caption reads "1 to add, 1 to remove. Not applied yet." Apply changes and Discard are disabled before any edit.
+- [x] 9.4 Browser check of Apply and Discard. Apply sends one `PUT` to `…/sign-off` and no page `PATCH`. After it, the rows show no mark. Discard returns the saved rows. An add followed by a remove of the same entry clears the marks and disables both buttons.
+- [x] 9.5 Browser check of a failure. Lock the page against edits through the API, then apply a staged edit. Expect the 423 message, the marks, and the staged edit unchanged.
+- [x] 9.6 Browser check of the leave warning. Stage an edit and follow a sidebar link. Expect the unsaved-changes question. Close and reopen the panel with a staged edit and expect no question and the marks.
+- [x] 9.7 Browser check of keyboard and dark mode. Tab to Undo and activate it with Enter. Expect focus to stay in the list. Repeat the staged display with the `body--dark` class and expect legible marks.
+- [x] 9.8 Repeat 9.3 on the Watchers and Managed sections, which exist after changes 08 and 11. Expect the same behavior. Expect the managed switch to enable Apply changes with no entry counts in the caption.
+  - Result on 2026-12-14: 9.1 to 9.8 passed in headless Chrome against the throwaway instance on port 3010. The page `c13/staged`, the groups "C13 Writers" and "C13 Reviewers", and three users were seeded. The writer group got `read:pages` and `write:pages` on the site.
+  - 9.3 and 9.8: the approvers, watchers, and managers each showed "new", a crossed-out "removing" row with Undo, and the caption "1 to add, 1 to remove. Not applied yet." Apply changes and Discard were disabled before any edit. The managed switch alone enabled both buttons with no caption.
+  - 9.4: Apply sent one `PUT …/sign-off` and no other write. The stored approvers matched. Discard sent nothing. An add and a remove of the same entry disabled both buttons.
+  - 9.5: Apply on an edit-locked page got 423 and the notice "This page is locked and cannot be edited." The marks and the staged edit stayed.
+  - 9.6: a sidebar link asked "Discard Unsaved Changes?". Cancel kept the staged edit, and Discard left the page and cleared it. Closing and reopening the panel asked nothing and kept the marks.
+  - 9.7: one Tab from the groups picker reached Undo. Enter put the entry back, and focus moved to the list container. The dark screenshot showed legible marks.
+  - No defect was found, so no code changed.
 - [ ] 9.9 Teardown: stop the backend through its own PID. Run `DROP DATABASE wikitest` with the `pg` module from `backend/node_modules`. Delete `config.test.yml`, `data-test/`, and the scratch directory. Run `git ls-files config.test.yml data-test`. Expect no output.
 
 ## 10. Delivery

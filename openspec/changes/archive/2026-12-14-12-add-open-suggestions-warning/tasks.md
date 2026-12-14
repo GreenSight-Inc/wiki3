@@ -69,5 +69,6 @@ Result on 2026-12-14, on the instance at port 3010 with Node.js 26. The scripts 
 
 ## 7. Delivery
 
-- [ ] 7.1 The user reviews the diff and commits it.
-- [ ] 7.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.
+- [x] 7.1 The user reviews the diff and commits it.
+- [x] 7.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

@@ -61,4 +61,5 @@ Result on 2026-12-14, on the throwaway instance on port 3010:
 
 ## 6. Hand-off
 
-- [ ] 6.1 user-run: after the user asks for a commit and it exists, run `git push origin feat/greensight-visual`. Expected: the push succeeds. The deployment of the wiki is a question for the `greensight-wiki` repository and not a task here.
+- [x] 6.1 user-run: after the user asks for a commit and it exists, run `git push origin feat/greensight-visual`. Expected: the push succeeds. The deployment of the wiki is a question for the `greensight-wiki` repository and not a task here.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

@@ -87,5 +87,6 @@ This step is not user-run. It needs Node.js 26, so run it in the dev container. 
 
 ## 10. Delivery
 
-- [ ] 10.1 The user reviews the diff and commits it.
-- [ ] 10.2 user-run: `git push` of the branch `feat/greensight-visual`. Expect the remote to accept the push.
+- [x] 10.1 The user reviews the diff and commits it.
+- [x] 10.2 user-run: `git push` of the branch `feat/greensight-visual`. Expect the remote to accept the push.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

@@ -68,4 +68,5 @@ Result on 2026-12-14: 6.1 to 6.6 passed on a throwaway instance on port 3010 wit
 
 - [x] 7.1 Re-run group 5 on the final tree. Every check passes or is marked skipped or advisory.
   Result on 2026-12-14: ts-typecheck, oxlint-backend, oxlint-frontend, frontend-build, locale-json, untracked-config, and openspec-validate passed. oxfmt-check, blocks-build, and schema-migration were skipped, because the final diff holds only Markdown files. secret-scan printed one line, the upstream locale string `tools.certificate.privateKeyHint`, which holds no key.
-- [ ] 7.2 user-run: `git push origin feat/greensight-visual`. Expected: the push succeeds. The agent prepares the command and the user runs it after every local check passes.
+- [x] 7.2 user-run: `git push origin feat/greensight-visual`. Expected: the push succeeds. The agent prepares the command and the user runs it after every local check passes.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

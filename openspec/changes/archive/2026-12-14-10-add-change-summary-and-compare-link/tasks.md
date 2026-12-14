@@ -93,5 +93,6 @@ This change earns a throwaway instance under working rule C. The deep link is a 
 
 ## 8. Hand-off
 
-- [ ] 8.1 Report the result to the user. Name the check ids that passed and the ones skipped with the reason. Add the throwaway instance findings. Commit only when the user asks.
-- [ ] 8.2 user-run: no step. The change has no deployment part, no tag, and no push. The user decides when to push.
+- [x] 8.1 Report the result to the user. Name the check ids that passed and the ones skipped with the reason. Add the throwaway instance findings. Commit only when the user asks.
+- [x] 8.2 user-run: no step. The change has no deployment part, no tag, and no push. The user decides when to push.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

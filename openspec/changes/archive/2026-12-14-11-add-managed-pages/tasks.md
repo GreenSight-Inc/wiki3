@@ -129,5 +129,6 @@ Result of 11.1 to 11.3, on 2026-12-14:
 
 ## 12. Delivery
 
-- [ ] 12.1 The user reviews the diff and commits it.
-- [ ] 12.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.
+- [x] 12.1 The user reviews the diff and commits it.
+- [x] 12.2 user-run: `git push` of the branch `feat/greensight-visual`. Expected: the remote accepts the push.
+  On 2026-12-14 the user pushed the branch and asked for the archive.

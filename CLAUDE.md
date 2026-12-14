@@ -383,7 +383,7 @@ This section applies to the GreenSight fork only. Everything above it comes from
 
 **Changes go through OpenSpec.** `openspec/config.yaml` holds the project context, the Do not add list, the working rules A to F, the artifact rules, and the local check set. Each change lives under `openspec/changes/<name>/` with a proposal, a delta spec, a design, and tasks. The `openspec-*` skills run the workflow.
 
-**The number prefix of a change is the apply order.** Apply the lowest-numbered change with unticked tasks first. The changes 01 to 09 are archived or dropped under `openspec/changes/archive/`. The changes 10 to 16 are built, and each one stays active until its test on a running instance is done. A new change takes the next free number.
+**The number prefix of a change is the apply order.** Apply the lowest-numbered change with unticked tasks first. The changes 01 to 16 are archived or dropped under `openspec/changes/archive/`, and no change is active. A new change takes the next free number.
 
 **Fork rule files.** The fork adds these files under `.claude/rules/`, each loaded when a file matching its `paths:` is read: `print` (the print-only page header), `fork-release` (the version scheme and the release workflow), `page-sign-off` (approvers signing each version of a page) and `managed-pages` (only publishers save a managed page, everybody else suggests). The list under "Per subsystem" above is upstream text, so a fork rule file is named here and not there.
 

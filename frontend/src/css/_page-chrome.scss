@@ -281,6 +281,17 @@ $toc-overlay-max: 749.98px;
 }
 
 /*
+  The managed banner of suggest mode wraps onto a row of its own under the title and the actions
+  (`PageHeader.vue`), so the 95px is a floor here too, as it is for `.is-aligned` above. Held at a
+  fixed height, the banner hung out of the bottom of the bar, under the editor drawn below it.
+*/
+.page-header.has-banner {
+  flex-shrink: 0;
+  height: auto;
+  min-height: 95px;
+}
+
+/*
   A feedback board's listing, centred and capped as a blog's is, so a wide window gets a list rather
   than a strip. Here rather than on the board's own root (`PageFeedback.vue`) because the board is
   loaded on demand while this frame is drawn with the page: the header lines itself up with it

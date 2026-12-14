@@ -76,7 +76,7 @@ for an idea on a feedback board.
   them (`DELETE …/suggestions/self` ignores the path), but cannot replace them.
 - **The property rule.** A suggestion on a managed page may carry a title, a description and tags,
   on either path; any other page answers 400 `suggestionPropsNotManaged`. Only values that differ
-  from the page are stored. A tag change is held to `retagRefusal` for the author at submit and for
+  from the page are stored, and a tag named twice counts once. A tag change is held to `retagRefusal` for the author at submit and for
   the reviewer at accept. The reviewer cannot override a property; they decline with a comment.
 - **Reviewers.** The managers of the page and holders of `manage:pages` on it review it with no rule
   (`reviewsUnder`, `managedPageIds` read once per queue), beside the reviewers a covering rule makes.

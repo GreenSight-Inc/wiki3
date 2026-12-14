@@ -11,6 +11,7 @@
           icon, which draws none (the editor draws a button in its place) -->
   <div
     class="page-header flex flex-wrap"
+    :class="{ 'has-banner': hasManagedBanner }"
     :style="{
       '--page-header-tint': pageIconColorValue(pageStore.iconColor),
       '--page-header-icon-size': pageStore.icon || isEditing ? iconSize : '0px'
@@ -478,7 +479,7 @@
       Under the whole row while a suggestion on a managed page is being written: the author has to know
       that saving does not change the page, before writing rather than after.
     -->
-    <div v-if="isSuggesting && pageStore.isManaged" class="w-full px-4 pb-2">
+    <div v-if="hasManagedBanner" class="w-full px-4 pb-2">
       <w-banner class="bg-orange-1 text-orange-9 dark:bg-orange-9/30 dark:text-orange-2" dense>
         <template #avatar>
           <w-icon name="la:user-shield" size="20px" />
@@ -607,6 +608,12 @@ const isEditingText = computed(() => isEditing.value || (isSuggesting.value && p
  * way to the Suggest button below.
  */
 const isManagedForReader = computed(() => pageStore.isManaged && !pageStore.canPublish)
+
+/**
+ * The managed banner under the row, while a suggestion on a managed page is being written. It wraps
+ * onto a line of its own, so the header grows to hold it (`.page-header.has-banner`).
+ */
+const hasManagedBanner = computed(() => isSuggesting.value && pageStore.isManaged)
 
 /**
  * A managed page closed to suggestions, for a reader who may edit it but is not one of its publishers.

@@ -2,6 +2,7 @@ import { audit } from '../helpers/audit.ts'
 import { CustomError } from '../helpers/common.ts'
 import { requestUser } from '../helpers/requester.ts'
 import { assertValidTags } from '../helpers/tags.ts'
+import { uniq } from 'es-toolkit/array'
 import {
   actorFrom,
   mayBypassPassword,
@@ -286,13 +287,15 @@ function suggestedPropsFor(
     description = trimmed !== (page.description ?? '') ? trimmed : null
   }
   let tags: string[] | null = null
-  if (body.tags !== undefined && !sameTagSet(body.tags, page.tags ?? [])) {
-    assertValidTags(body.tags, page.tags ?? [])
-    const refused = retagRefusal(req, page, body.tags)
+  // -> A tag named twice is one tag, so a repeat never reaches the reviewer as part of a change
+  const wanted = body.tags === undefined ? undefined : uniq(body.tags)
+  if (wanted !== undefined && !sameTagSet(wanted, page.tags ?? [])) {
+    assertValidTags(wanted, page.tags ?? [])
+    const refused = retagRefusal(req, page, wanted)
     if (refused) {
       throw new CustomError('suggestionTagsForbidden', refused, 403)
     }
-    tags = body.tags
+    tags = wanted
   }
   return { title, description, tags }
 }

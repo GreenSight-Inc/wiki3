@@ -93,7 +93,7 @@ Assumption: changes 08, 09, and 10 merge first. They edit `backend/api/pages.ts`
 - [x] 10.1 `ts-typecheck`: `cd backend && npm run typecheck`. Expected: exit 0 and no error line after the tsc banner.
 - [x] 10.2 `oxlint-backend`: `cd backend && npx oxlint`. Expected: exit 0.
 - [x] 10.3 `oxlint-frontend`: `cd frontend && npx oxlint`. Expected: exit 0.
-- [ ] 10.4 `oxfmt-check`: from the root, run `git diff --name-only --diff-filter=d HEAD -- '*.ts' '*.js' '*.mjs' '*.vue'` and `git ls-files --others --exclude-standard -- '*.ts' '*.js' '*.mjs' '*.vue'`, then `backend/node_modules/.bin/oxfmt --check <those files>`. Expected: exit 0. If both commands print nothing, skip the check. Never pass an untouched file.
+- [x] 10.4 `oxfmt-check`: from the root, run `git diff --name-only --diff-filter=d HEAD -- '*.ts' '*.js' '*.mjs' '*.vue'` and `git ls-files --others --exclude-standard -- '*.ts' '*.js' '*.mjs' '*.vue'`, then `backend/node_modules/.bin/oxfmt --check <those files>`. Expected: exit 0. If both commands print nothing, skip the check. Never pass an untouched file.
 - [x] 10.5 `frontend-build`: `cd frontend && npm run build`. Expected: exit 0.
 - [x] 10.6 `blocks-build`: skipped. The change touches nothing under `blocks/`.
 - [x] 10.7 `schema-migration`: `git diff --name-only HEAD -- backend/db/schema.ts` prints the file, then `git status --porcelain -- backend/db/migrations/` prints the new `_managed-pages` directory. Expected: the directory name does not end in `_scarlett`.
@@ -106,10 +106,26 @@ Assumption: changes 08, 09, and 10 merge first. They edit `backend/api/pages.ts`
 
 Run in the dev container with Node.js 26, never against the dev instance or its database. Follow `.claude/skills/throwaway-instance/SKILL.md`. This group is not user-run.
 
-- [ ] 11.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest` with `pg` from `backend/node_modules`. Run `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Check with `curl -s http://localhost:3010/_api/bootstrap`, which prints JSON with a site id.
-- [ ] 11.2 Check: script steps 1 to 8 and step 10 of design.md section Verification against `http://localhost:3010/_api`, with the login of the skill. Each step prints the expected status code and field.
-- [ ] 11.3 Check: take the five screenshots of design.md section Verification step 9 with `puppeteer-core` from a scratch directory, in the light and the dark theme. Read each screenshot. Record any visible fault as a fix in group 8 and repeat this task.
+- [x] 11.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest` with `pg` from `backend/node_modules`. Run `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Check with `curl -s http://localhost:3010/_api/bootstrap`, which prints JSON with a site id.
+- [x] 11.2 Check: script steps 1 to 8 and step 10 of design.md section Verification against `http://localhost:3010/_api`, with the login of the skill. Each step prints the expected status code and field.
+- [x] 11.3 Check: take the five screenshots of design.md section Verification step 9 with `puppeteer-core` from a scratch directory, in the light and the dark theme. Read each screenshot. Record any visible fault as a fix in group 8 and repeat this task.
 - [ ] 11.4 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
+
+Result of 11.1 to 11.3, on 2026-12-14:
+
+- 11.1: the user booted the instance on port 3010 with Node.js 26. `GET /_api/bootstrap` answers 200 with a site id.
+- Step 1 passes. `PUT …/managers` answers 200 with `isManaged: true` and the manager.
+- Step 2 passes. `PATCH` answers 403 `pageManaged`. `canSubmit` is true with no approval rule. The suggestion `PUT` answers 200.
+- Step 3 passes. The queue lists the suggestion. The detail carries `proposed` with the three changes. Decline answers 200. The editor has one `suggestionReviewed` entry with the variant `declined`.
+- Step 4 passes. Withdraw answers 204 and removes the row. The next submit answers 200.
+- Step 5 passes. Accept sends `content` and `render`, as `InboxReview.vue` does, since the instance has no Puppeteer extension. Accept answers 200. The page carries the new text, title, description, and tags. The new version is authored by the editor. The audit entry names the manager and the `versionId`.
+- Step 6 passes with one note. The group of step 1 lacks `delete:pages`, so `DELETE` first answers the permission 403. With `delete:pages` added, it answers 403 `pageManaged`. `PUT …/managers` answers 403.
+- Step 7 passes. The manager swaps in the editor with 200, and the next call answers 403.
+- Step 8 passes. The closed page answers 403 `pageManagedClosed`.
+- Step 10 passes. A pasted image goes up with the submit as an asset of the editor. The stored suggestion links to `/c11/paste-….png`.
+- 11.3: the five views and the review list of a manager were read in the light and the dark theme. One fault was found and fixed. The managed banner of suggest mode hung under the editor, because the header had a fixed height of 95px. `.page-header.has-banner` in `frontend/src/css/_page-chrome.scss` now lets the header grow.
+- 10.4: after these fixes, `oxfmt --check` passes on the two changed files, `backend/api/approvals.ts` and `frontend/src/components/PageHeader.vue`.
+- A review note was fixed in `backend/api/approvals.ts`. A repeated tag in a suggestion is now counted once before the compare and the store.
 
 ## 12. Delivery
 

@@ -390,6 +390,12 @@ export const usePageStore = defineStore('page', {
      */
     unreadNotifications: [],
     /**
+     * The route path the page in this store was loaded for, set by `pageLoad`. Not a page field. Lets
+     * a component mounted after the page view started its load tell that the page in front of it, and
+     * the permissions that came with it, belong to the current route (`MainOverlayDialog.vue`).
+     */
+    loadedForPath: null,
+    /**
      * How readers have rated this page, as `{ mode, count, average, up, down }` on the site's current
      * scale, or null when ratings are off for the site or for the page.
      */
@@ -510,6 +516,8 @@ export const usePageStore = defineStore('page', {
     async pageLoad({ path, id, locale, withContent = false, applyWith = (apply) => apply() }) {
       const editorStore = useEditorStore()
       const siteStore = useSiteStore()
+      // -> The route this load answers, taken before the reply: the reader may have moved on by then
+      const loadedForPath = this.router.currentRoute.value.path
       try {
         const pageData = await API_CLIENT.get(
           `sites/${siteStore.id}/pages/${id ?? fastHash(normalizePath(path))}`,
@@ -553,7 +561,8 @@ export const usePageStore = defineStore('page', {
             folderId: '',
             storedProps: storedPropsOf(pageData),
             // -> The previous page's, until the panel reads this one's
-            signOffSettings: null
+            signOffSettings: null,
+            loadedForPath
           })
           this.applyViewerState(pageData.viewer)
           // Update editor state timestamps

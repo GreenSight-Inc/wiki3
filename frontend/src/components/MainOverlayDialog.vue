@@ -10,7 +10,7 @@
 </template>
 
 <script setup>
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { defineAsyncComponent, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -115,19 +115,14 @@ watch(
   the versions are that page's and so is the permission: `read:history` at the page in front of the
   reader, which is what the history routes check. Without it the overlay never opens and nothing about
   a version is asked for. Either way the parameter is taken out, so a reload or Back does not ask again.
-*/
-const loadedForPath = ref(null)
-pageStore.$onAction(({ name, after }) => {
-  if (name === 'pageLoad') {
-    after(() => {
-      loadedForPath.value = route.path
-    })
-  }
-})
 
+  `loadedForPath` comes from the page store, not from watching `pageLoad` here: the page view sits
+  before this component in the layout and starts its load before this one is set up, so a link opened
+  in a fresh tab would never see the load finish.
+*/
 function openCompareFromRoute() {
   const wanted = compareFromRoute(route)
-  if (!wanted || !pageStore.id || loadedForPath.value !== route.path) {
+  if (!wanted || !pageStore.id || pageStore.loadedForPath !== route.path) {
     return
   }
   // -> A control over the page in front of the reader: the page permissions here, with
@@ -144,7 +139,7 @@ function openCompareFromRoute() {
 }
 
 watch(
-  () => [compareFromRoute(route), loadedForPath.value, pageStore.id, userStore.pagePermissions],
+  () => [compareFromRoute(route), pageStore.loadedForPath, pageStore.id, userStore.pagePermissions],
   openCompareFromRoute,
   { immediate: true }
 )

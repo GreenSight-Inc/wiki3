@@ -124,11 +124,13 @@ The order is the skeleton and the stack files, then the user prerequisites, then
 
 ## 15. User steps
 
+Note on 2026-12-14: the user chose to archive with tasks 15.1 to 15.4 open. They stay available as the commands in `dev/e2e/README.md`.
+
 - [ ] 15.1 user-run: `docker compose -p wiki3-e2e -f dev/e2e/compose.yml --profile release build wiki-release`. Expected: `docker image inspect wiki3-e2e/wiki-release:local --format '{{.Id}}'` prints an id.
 - [ ] 15.2 user-run: `docker pull ghcr.io/greensight-inc/wiki3:<WIKI_IMAGE_TAG>` with the tag from `../greensight-wiki/docker/.env`. Expected: the image is on the laptop.
 - [ ] 15.3 user-run: `cd ../greensight-wiki && docker compose -f docker/compose.yml up -d`. Expected: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3380/_api/bootstrap` prints `200`.
 - [ ] 15.4 user-run: write `dev/e2e/out/laptop-admin.env` with `E2E_ADMIN_EMAIL=<email>` and `E2E_ADMIN_PASSWORD=<password>` of the laptop stack admin, then run `chmod 600 dev/e2e/out/laptop-admin.env`. Expected: `git check-ignore dev/e2e/out/laptop-admin.env` prints the path.
-- [ ] 15.5 user-run: after the user asks for a commit and it exists, run `git push origin feat/greensight-visual`. Expected: the push succeeds.
+- [x] 15.5 user-run: after the user asks for a commit and it exists, run `git push origin feat/greensight-visual`. Expected: the push succeeds. Done by the user on 2026-12-14, commit b285399e.
 
 ## Workflow follow-up
 

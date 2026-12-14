@@ -57,7 +57,7 @@ Result on 2026-12-14, on the throwaway instance on port 3010:
 - Extra: a dismissal whose delete failed answered 500, kept the earlier dismissal time and the row, and wrote no audit entry.
 - Extra: a part aged to 25 hours read 0 and restarted at 1 on the next failure.
 
-- [ ] 5.7 Teardown: kill your own process, matched on `CONFIG_FILE` and not on the name. Stop the scratch `node` server. Run `DROP DATABASE wikitest`. Delete `config.test.yml` and `data-test/`. Verify: `git ls-files --others --exclude-standard config.test.yml data-test` prints nothing.
+- [x] 5.7 Teardown: kill your own process, matched on `CONFIG_FILE` and not on the name. Stop the scratch `node` server. Run `DROP DATABASE wikitest`. Delete `config.test.yml` and `data-test/`. Verify: `git ls-files --others --exclude-standard config.test.yml data-test` prints nothing.
 
 ## 6. Hand-off
 

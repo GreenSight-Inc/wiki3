@@ -83,7 +83,7 @@ This step is not user-run. It needs Node.js 26, so run it in the dev container. 
   - 9.6: a sidebar link asked "Discard Unsaved Changes?". Cancel kept the staged edit, and Discard left the page and cleared it. Closing and reopening the panel asked nothing and kept the marks.
   - 9.7: one Tab from the groups picker reached Undo. Enter put the entry back, and focus moved to the list container. The dark screenshot showed legible marks.
   - No defect was found, so no code changed.
-- [ ] 9.9 Teardown: stop the backend through its own PID. Run `DROP DATABASE wikitest` with the `pg` module from `backend/node_modules`. Delete `config.test.yml`, `data-test/`, and the scratch directory. Run `git ls-files config.test.yml data-test`. Expect no output.
+- [x] 9.9 Teardown: stop the backend through its own PID. Run `DROP DATABASE wikitest` with the `pg` module from `backend/node_modules`. Delete `config.test.yml`, `data-test/`, and the scratch directory. Run `git ls-files config.test.yml data-test`. Expect no output.
 
 ## 10. Delivery
 

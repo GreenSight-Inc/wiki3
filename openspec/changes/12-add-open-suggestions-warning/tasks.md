@@ -65,7 +65,7 @@ Result on 2026-12-14, on the instance at port 3010 with Node.js 26. The scripts 
 - Review note (a) was real: the own entry offered "Review". Fixed in task 3.5 and retested on `c12/own`.
 - Review note (b) was real by reading the code: "Go back" replaced the address with an unprefixed path. The site has one locale, so the browser run cannot show it. Fixed in task 3.5.
 
-- [ ] 6.5 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
+- [x] 6.5 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
 
 ## 7. Delivery
 

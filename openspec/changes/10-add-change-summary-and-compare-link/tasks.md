@@ -88,7 +88,7 @@ This change earns a throwaway instance under working rule C. The deep link is a 
   Result: no Mailpit ran, so a scratch SMTP sink in the scratch directory took the mail. The checks of this task ran against it.
 - [x] 7.7 Save a page with more than 1,500 lines changed in many places. Expect the stats line to say approximate, and expect the mail run to finish within a second. Expect the save request time to match the time of a save on the earlier commit.
   Result: the stats line read approximate and the mail run took 0.38 seconds. The request path changes only by one key in the event INSERT. The earlier commit was not booted for a timing.
-- [ ] 7.8 Tear down. Kill the PID of the throwaway backend, matched on `CONFIG_FILE` in its environment. Drop the database `wikitest`. Delete `config.test.yml` and `data-test/`. Verify with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
+- [x] 7.8 Tear down. Kill the PID of the throwaway backend, matched on `CONFIG_FILE` in its environment. Drop the database `wikitest`. Delete `config.test.yml` and `data-test/`. Verify with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
 - [x] 7.9 Run the whole check set of group 6 again after any fix from this group.
 
 ## 8. Hand-off

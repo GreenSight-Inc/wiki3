@@ -109,7 +109,7 @@ Run in the dev container with Node.js 26, never against the dev instance or its 
 - [x] 11.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest` with `pg` from `backend/node_modules`. Run `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Check with `curl -s http://localhost:3010/_api/bootstrap`, which prints JSON with a site id.
 - [x] 11.2 Check: script steps 1 to 8 and step 10 of design.md section Verification against `http://localhost:3010/_api`, with the login of the skill. Each step prints the expected status code and field.
 - [x] 11.3 Check: take the five screenshots of design.md section Verification step 9 with `puppeteer-core` from a scratch directory, in the light and the dark theme. Read each screenshot. Record any visible fault as a fix in group 8 and repeat this task.
-- [ ] 11.4 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
+- [x] 11.4 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
 
 Result of 11.1 to 11.3, on 2026-12-14:
 

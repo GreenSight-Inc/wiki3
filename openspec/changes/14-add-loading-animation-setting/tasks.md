@@ -53,7 +53,7 @@ This test runs in the dev container, because it needs Node.js 26. It is not user
 - [x] 6.4 Check each of the 12 presets: set the preset by API, open the Theme card, and screenshot the preview in light and dark mode. Check the header indicator and the overlay of a page save with a screenshot each. Check one fixed color and the speed 50 and 200.
 - [x] 6.5 Check reduced motion: emulate `prefers-reduced-motion: reduce` and confirm every preset still moves and no cycle runs faster than 2s. Turn on the profile Reduce Motion setting and repeat for one preset.
 - [x] 6.6 Check that the progress bar, a button spinner, and the admin header spinner still show the ring after a non-default preset is set.
-- [ ] 6.7 Teardown: stop the server, drop the database `wikitest`, and delete `config.test.yml` and `data-test`. Verify with `git status --short`, which lists none of the three, and with `git ls-files config.test.yml data-test`, which prints nothing.
+- [x] 6.7 Teardown: stop the server, drop the database `wikitest`, and delete `config.test.yml` and `data-test`. Verify with `git status --short`, which lists none of the three, and with `git ls-files config.test.yml data-test`, which prints nothing.
 
 Result on 2026-12-14: 6.1 to 6.6 passed on a throwaway instance on port 3010 with Node.js 26.15.0 and the scratch database `wikitest`. The site was a seeded site with unrelated test data from the changes 10 to 13. Nobody had changed its theme before this test.
 

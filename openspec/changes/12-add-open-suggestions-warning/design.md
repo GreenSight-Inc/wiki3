@@ -103,8 +103,8 @@ A new component `frontend/src/components/OpenSuggestionsDialog.vue`, opened with
 - Each entry is a `w-item`:
   - The title is `entry.authorName`, or `inbox.reviewUnknownAuthor` for an empty name. A guest also shows a `w-badge` with `inbox.reviewGuest`. An own entry shows `editor.openSuggestions.own` with `editor.openSuggestions.ownHint` as the caption.
   - The caption is the date, from `userStore.formatDateTime(t, createdAt)`. This is what `humanizeDate` does in `PageHeader.vue`. An own entry with no date shows the hint only.
-  - A stale entry shows the `inbox.reviewStale` badge on its far side.
-  - An entry with an `id` shows a flat "Review" button, label `editor.openSuggestions.review`, with a named handler `reviewEntry(entry)`. It emits `ok` with `{ action: 'review', submissionId }`.
+  - A stale entry shows the `inbox.reviewStale` badge on its far side. On a phone-width screen the badge sits next to the title instead, so the name and the date keep their width.
+  - An entry with an `id` that is not the person's own shows a flat "Review" button, label `editor.openSuggestions.review`, with a named handler `reviewEntry(entry)`. It emits `ok` with `{ action: 'review', submissionId }`.
 - The actions row, from left to right:
   - "Go back" (`editor.openSuggestions.back`), `flat`, with `onDialogCancel`.
   - "Continue Suggestion" (`common.actions.continueSuggestion`). It shows for a true `canContinue` and an own entry. It emits `{ action: 'continue' }`.
@@ -117,7 +117,7 @@ A new component `frontend/src/components/OpenSuggestionsDialog.vue`, opened with
 ### D6. How the callers handle the outcome
 
 - `frontend/src/pages/Index.vue`, in the `/_edit` catch block:
-  - `ERR_OPEN_SUGGESTIONS_BACK`: close the editor, send no notification, and call `router.replace` to the page address. This is the replace that the existing catch already makes, so the history holds no edit address.
+  - `ERR_OPEN_SUGGESTIONS_BACK`: close the editor, send no notification, and call `router.replace` to the page address. The address is `pageStore.editorExitPath`, which keeps the locale prefix of a page in another locale. This is the replace that the existing catch already makes, so the history holds no edit address.
   - `ERR_OPEN_SUGGESTIONS_LEFT`: close the editor and do nothing else. The gate has already opened the review screen.
   - Every other code keeps its current branch.
 - `frontend/src/components/PageHeader.vue`, in `suggestEdits`: both codes end quietly, with no notification. The page view stays, since `suggestEdits` never left it. The `loading.hide()` after the try block still runs.

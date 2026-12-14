@@ -1818,7 +1818,9 @@ watch(
           return
         }
         if (err.message === 'ERR_OPEN_SUGGESTIONS_BACK') {
-          return router.replace(`/${route.params.pagePath}`)
+          // -> The page just loaded, in the locale of the `?locale=` query: an unprefixed path would
+          //    land on the primary locale's page instead
+          return router.replace(pageStore.editorExitPath)
         }
         if (err.message === 'ERR_PAGE_EDIT_LOCKED') {
           notify({

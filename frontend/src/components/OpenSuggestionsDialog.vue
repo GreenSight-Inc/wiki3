@@ -26,13 +26,19 @@
                 <w-badge v-if="entry.isGuest" class="ml-1" color="grey" rounded>
                   {{ t('inbox.reviewGuest') }}
                 </w-badge>
+                <!-- -> On a phone the stale badge sits by the name: beside the Review button it left
+                      the name and the date a column a word wide -->
+                <w-badge v-if="entry.isStale" class="ml-1 sm:hidden" color="warning" rounded>
+                  {{ t('inbox.reviewStale') }}
+                </w-badge>
               </w-item-label>
               <w-item-label caption>{{ entryCaption(entry) }}</w-item-label>
             </w-item-section>
-            <w-item-section v-if="entry.isStale" side>
+            <w-item-section v-if="entry.isStale" class="max-sm:hidden" side>
               <w-badge color="warning" rounded>{{ t('inbox.reviewStale') }}</w-badge>
             </w-item-section>
-            <w-item-section v-if="canReviewEntries && entry.id" side>
+            <!-- -> Not on the reader's own entry: what they do with that is carry on writing it -->
+            <w-item-section v-if="canReviewEntries && entry.id && !entry.isOwn" side>
               <w-btn
                 flat
                 dense

@@ -24,6 +24,7 @@ Assumption: changes 08 to 11 merge first. Change 11 adds `viewer.canPublish`, th
 - [x] 3.2 Format the date with `userStore.formatDateTime(t, createdAt)`. Reuse `inbox.reviewUnknownAuthor`, `inbox.reviewStale`, `inbox.reviewGuest`, and `common.actions.continueSuggestion`. Check with `grep -c "openSuggestions\.\|inbox.review\|continueSuggestion" frontend/src/components/OpenSuggestionsDialog.vue`, which prints 8 or more.
 - [x] 3.3 Add the nine locale keys of design.md section Locale keys to `backend/locales/en.json`, in the `editor` block next to `editor.editLocked`. Use the English strings of that table. Check with `node -e 'JSON.parse(require("fs").readFileSync("backend/locales/en.json","utf8"))'`, which exits 0 with no output.
 - [x] 3.4 Check every `t()` key in the new component against `backend/locales/en.json`. Check with `grep -o "t(\`[a-zA-Z.]*\`\|t('[a-zA-Z.]*'" frontend/src/components/OpenSuggestionsDialog.vue`, and look up each key with `grep -c '"<key>"' backend/locales/en.json`. Each key prints 1.
+- [x] 3.5 Fixes from task 6.4 and the review notes, on 2026-12-14. On a phone, the stale badge sits by the author name, since beside the Review button it squeezed the name and the date into a narrow column. The side badge stays on wider screens. The reader's own entry shows no Review button. "Go back" in `Index.vue` returns to `pageStore.editorExitPath`, so the locale of a `?locale=` query is kept. Check with `cd frontend && npx oxlint && npm run build`, which exits 0.
 
 ## 4. The callers
 
@@ -51,10 +52,19 @@ Assumption: changes 08 to 11 merge first. Change 11 adds `viewer.canPublish`, th
 
 Run in the dev container with Node.js 26, never against the dev instance or its database. Follow `.claude/skills/throwaway-instance/SKILL.md`. This group is not user-run.
 
-- [ ] 6.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest` with `pg` from `backend/node_modules`. Run `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Check with `curl -s http://localhost:3010/_api/bootstrap`, which prints JSON with a site id.
-- [ ] 6.2 Check the API: script steps 1 to 3 of design.md section Verification against `http://localhost:3010/_api`, with the login of the skill. Each step prints the expected status code and field.
-- [ ] 6.3 Check the browser: run steps 4 to 7 of design.md section Verification with `puppeteer-core` from a scratch directory. Each step prints what it saw: the dialog, the editor, the review screen, or neither.
-- [ ] 6.4 Take the three screenshots of step 8, in the light and the dark theme. Read each screenshot. Record any visible fault as a fix in group 3 and repeat this task.
+- [x] 6.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest` with `pg` from `backend/node_modules`. Run `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Check with `curl -s http://localhost:3010/_api/bootstrap`, which prints JSON with a site id.
+- [x] 6.2 Check the API: script steps 1 to 3 of design.md section Verification against `http://localhost:3010/_api`, with the login of the skill. Each step prints the expected status code and field.
+- [x] 6.3 Check the browser: run steps 4 to 7 of design.md section Verification with `puppeteer-core` from a scratch directory. Each step prints what it saw: the dialog, the editor, the review screen, or neither.
+- [x] 6.4 Take the three screenshots of step 8, in the light and the dark theme. Read each screenshot. Record any visible fault as a fix in group 3 and repeat this task.
+
+Result on 2026-12-14, on the instance at port 3010 with Node.js 26. The scripts are in the scratchpad folder `c12`.
+
+- 6.2: steps 1 to 3 pass. Both suggestions answer 200. The reviewer gets one `pendingSubmissions` entry by "Arno Author" on `c12/managed`. The author and the writer get an empty list.
+- 6.3: steps 4 to 7 pass, 13 checks. The dialog shows for the Edit button, the edit address, and the File Manager. "Go back" leaves no edit address. "Review" opens `/_inbox/review/<id>?from=page`. No dialog appears on `c12/ordinary`, for the author, or for the writer.
+- 6.4: six screenshots read, light and dark. The phone view squeezed a stale entry. Task 3.5 fixed it, and the retake reads correctly.
+- Review note (a) was real: the own entry offered "Review". Fixed in task 3.5 and retested on `c12/own`.
+- Review note (b) was real by reading the code: "Go back" replaced the address with an unprefixed path. The site has one locale, so the browser run cannot show it. Fixed in task 3.5.
+
 - [ ] 6.5 Teardown: kill the instance by its PID, matched by `CONFIG_FILE` in its environment. Run `DROP DATABASE wikitest` with `pg`. Delete `config.test.yml` and `data-test/`. Check with `git status --porcelain -- config.test.yml data-test`, which prints nothing.
 
 ## 7. Delivery

@@ -52,6 +52,10 @@ to the backend on **3000**, so the backend must be running too.
   ky gives up on a request after **10 seconds** unless told otherwise, so a request whose body is a
   file the user picked passes `timeout: false` — on a slow uplink a few megabytes takes longer than
   that, and the upload fails with "Request timed out" while the server is still happily receiving it.
+- **A plural message with named values is `t(key, named, count)`, never `t(key, count, named)`.**
+  With the number second, vue-i18n reads the object as *options* and drops every named value
+  silently — only `{count}` and `{n}` still render, because a plural call supplies those itself. So
+  `t('x', n, { count: n })` happens to work and `t('x', n, { bytes, sizes })` renders blanks.
 - Cross-component messaging uses the `EVENT_BUS` global (mitt).
 - **A new site feature flag (`features.*`) needs no migration when its absence can mean the default.**
   The site store holds the default (`poweredBy: true`) and `applySiteInfo` spreads the response over

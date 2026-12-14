@@ -24,6 +24,8 @@ defaults:
     logFormat: default
     offline: false
     dataPath: ./data
+    # The git binary git storage targets run. Empty uses the one on PATH.
+    gitBinaryPath: ''
     # In BYTES. Fastify's `bodyLimit` takes an integer and refuses anything else at boot, unlike the
     # 2.x body parser this default was written for, which took '5mb'.
     bodyParserLimit: 5242880
@@ -228,13 +230,10 @@ defaults:
     security:
       corsMode: 'OFF'
       corsConfig: ''
-      enforceCsp: false
       trustProxy: false
       enforceHsts: false
       hstsDuration: 0
-      cspDirectives: ''
       uploadScanSVG: true
-      disallowIframe: true
       uploadMaxFiles: 20
       uploadMaxFileSize: 10485760
       forceAssetDownload: true
@@ -248,6 +247,24 @@ defaults:
       # handed — an identity provider's picture, an image an import copies. Empty allows none, so
       # only the public internet is reached.
       privateFetchAllowList: []
+      # What a storage target may use beyond the settings entered for it in the admin area. All off:
+      # every credential and every address a target connects to comes from its own configuration.
+      # See `storagePolicy` in models/security.ts for what each one opens.
+      storageAllowLocalCredentials: false
+      storageAllowPrivateNetworks: false
+      storageAllowLoopback: false
+      storageAllowExternalPaths: false
+      # The Content-Security-Policy sent with the app's document: OFF, REPORT_ONLY or ENFORCE, and
+      # the administrator's directives as a map of directive name to sources. The map is empty here
+      # and has to stay so: this file is deep-merged under the stored settings, so a directive
+      # listed here would come back into every policy that had removed it.
+      csp:
+        mode: 'OFF'
+        directives: {}
+      # Who may put the wiki's documents in a frame: NONE, SELF, or ORIGINS (itself and `origins`).
+      framing:
+        mode: 'NONE'
+        origins: []
     flags:
       experimental: false
       authDebug: false

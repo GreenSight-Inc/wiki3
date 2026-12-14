@@ -324,24 +324,6 @@
             </div>
           </w-card-section>
         </w-card>
-        <!-- ----------------------- -->
-        <!-- Accessibility -->
-        <!-- ----------------------- -->
-        <w-card class="mt-4 pb-2">
-          <w-card-header>{{ t('admin.theme.accessibility') }}</w-card-header>
-          <w-item tag="label">
-            <blueprint-icon icon="underline" />
-            <w-item-section>
-              <w-item-label>{{ t(`admin.theme.underlineLinks`) }}</w-item-label>
-              <w-item-label caption>{{ t(`admin.theme.underlineLinksHint`) }}</w-item-label>
-            </w-item-section>
-            <w-item-section avatar>
-              <w-toggle
-                v-model="state.config.underlineLinks"
-                :aria-label="t(`admin.theme.underlineLinks`)" />
-            </w-item-section>
-          </w-item>
-        </w-card>
       </div>
       <div class="col-span-12 lg:col-span-6">
         <!-- ----------------------- -->
@@ -470,6 +452,37 @@
               <w-toggle
                 v-model="state.config.showPrintBtn"
                 :aria-label="t(`admin.theme.showPrintBtn`)" />
+            </w-item-section>
+          </w-item>
+        </w-card>
+        <!-- ----------------------- -->
+        <!-- Accessibility -->
+        <!-- ----------------------- -->
+        <w-card class="mt-4 pb-2">
+          <w-card-header>{{ t('admin.theme.accessibility') }}</w-card-header>
+          <w-item tag="label">
+            <blueprint-icon icon="navigation-toolbar-top" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.theme.collapseHeaderOnScroll`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.theme.collapseHeaderOnScrollHint`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section avatar>
+              <w-toggle
+                v-model="state.config.collapseHeaderOnScroll"
+                :aria-label="t(`admin.theme.collapseHeaderOnScroll`)" />
+            </w-item-section>
+          </w-item>
+          <w-separator class="my-2" inset />
+          <w-item tag="label">
+            <blueprint-icon icon="underline" />
+            <w-item-section>
+              <w-item-label>{{ t(`admin.theme.underlineLinks`) }}</w-item-label>
+              <w-item-label caption>{{ t(`admin.theme.underlineLinksHint`) }}</w-item-label>
+            </w-item-section>
+            <w-item-section avatar>
+              <w-toggle
+                v-model="state.config.underlineLinks"
+                :aria-label="t(`admin.theme.underlineLinks`)" />
             </w-item-section>
           </w-item>
         </w-card>
@@ -605,6 +618,7 @@ function defaultConfig() {
     loadingAnimation: 'ring',
     loadingColor: '',
     loadingSpeed: 100,
+    collapseHeaderOnScroll: false,
     baseFont: 'roboto',
     contentFont: 'roboto'
   }
@@ -1050,6 +1064,7 @@ async function save() {
       loadingAnimation: state.config.loadingAnimation,
       loadingColor: state.config.loadingColor,
       loadingSpeed: state.config.loadingSpeed,
+      collapseHeaderOnScroll: state.config.collapseHeaderOnScroll,
       baseFont: state.config.baseFont,
       contentFont: state.config.contentFont
     }

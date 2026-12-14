@@ -66,6 +66,18 @@ export interface RecentLogin {
   lastLoginAt: Date | null
 }
 
+/** An account `banUsers()` deactivated. */
+export interface BannedUser {
+  id: string
+  name: string
+  email: string
+}
+
+/** An account `banUsers()` was asked to deactivate and left alone, and why. */
+export interface SkippedBanUser extends BannedUser {
+  reason: 'system' | 'self' | 'elevated'
+}
+
 /** A newly created account, as the admin dashboard lists it: identity and the moment only. */
 export interface NewestUser {
   id: string
@@ -264,6 +276,15 @@ function escapeLikePattern(value: string): string {
 function strategyEnrollGroups(strategy: AuthStrategy): string[] {
   return uniq([WIKI.data.systemIds.usersGroupId, ...(strategy.autoEnrollGroups ?? [])])
 }
+
+/**
+ * The `userKeys` kinds that stand for a sign-in, or for a change to how one is made: the
+ * continuations of a half-finished login (`tfa`, `tfaSetup`, `changePwd`), a 2FA enrolment started
+ * from the profile page (`tfaSetupProfile`) and an e-mailed password reset link (`resetPwd`). Each was
+ * issued against the password of its day, so a new password revokes them all — see
+ * `revokeLoginTokens()`. `verifyEmail` is not one: it signs nobody in.
+ */
+const LOGIN_TOKEN_KINDS = ['tfa', 'tfaSetup', 'tfaSetupProfile', 'changePwd', 'resetPwd']
 
 /**
  * Turn 2FA off and forget the secret under every strategy of a user's `auth`, in place — a
@@ -1281,7 +1302,8 @@ class Users {
    * Set a user's local-strategy password, leaving any other linked provider untouched.
    *
    * Every session the user holds is ended: an administrator replaces a password because the old one
-   * is not to be trusted, and neither is anything signed in with it.
+   * is not to be trusted, and neither is anything signed in with it — nor any login still waiting to
+   * be finished (`revokeLoginTokens()`).
    *
    * @param keepSessionId A session to leave alone — the administrator's own, when the account is theirs
    * @returns False if the user does not exist
@@ -1314,6 +1336,7 @@ class Users {
       .update(usersTable)
       .set({ auth, updatedAt: sql`now()` })
       .where(eq(usersTable.id, id))
+    await this.revokeLoginTokens(id)
     await WIKI.models.sessions.clearSessionsFromUser(id, keepSessionId)
     return true
   }
@@ -1332,7 +1355,8 @@ class Users {
    *   the user enrol again on the way in, which is the point;
    * - every passkey is removed — a device that may be in somebody else's hands is a way in too.
    *
-   * Then every session is ended. Not the user's personal access tokens, which are the caller's
+   * Then every session is ended, and every login still waiting to be finished. Not the user's personal
+   * access tokens, which are the caller's
    * decision (`personalTokens.removeAllForUser`).
    *
    * Unlike `disableTfa`, nothing here asks whether 2FA is enforced: the caller has already decided,
@@ -1371,6 +1395,7 @@ class Users {
       .update(usersTable)
       .set({ auth, passkeys: { authenticators: [] }, updatedAt: sql`now()` })
       .where(eq(usersTable.id, id))
+    await this.revokeLoginTokens(id)
     await WIKI.models.sessions.clearSessionsFromUser(id)
     return { tfaDisabled, passkeysRemoved }
   }
@@ -1464,7 +1489,8 @@ class Users {
    * requirement to choose one.
    *
    * Every other session the user holds is ended. Changing a password is what somebody does when they
-   * think someone else has it, and that someone may already be signed in with it.
+   * think someone else has it, and that someone may already be signed in with it — or be holding a
+   * login, or a 2FA enrolment, that they have not finished yet (`revokeLoginTokens()`).
    *
    * @param keepSessionId The session making the change, which stays signed in
    * @throws `ERR_INVALID_USER`, `ERR_INVALID_STRATEGY`, `ERR_PASSWORD_TOO_SHORT` or
@@ -1513,6 +1539,7 @@ class Users {
       .update(usersTable)
       .set({ auth, updatedAt: sql`now()` })
       .where(eq(usersTable.id, userId))
+    await this.revokeLoginTokens(userId)
     await WIKI.models.sessions.clearSessionsFromUser(userId, keepSessionId)
   }
 
@@ -1793,6 +1820,77 @@ class Users {
       }
     }
     return deleted
+  }
+
+  /**
+   * Deactivate a set of accounts and end their sessions — what the user editor does when an account is
+   * switched off, done for several at once by the live note spam review.
+   *
+   * Some accounts are never deactivated here, and come back in `skipped` with the reason: system
+   * accounts (`system`), the account asking (`self`), and members of any group holding an elevated
+   * permission (`elevated`, see `ELEVATED_PERMISSIONS`). The last is wider than `manage:system` on
+   * purpose: this runs over whoever wrote what was marked, so an administrator's note marked by
+   * mistake must not lock out an administrator — that is a decision for the user editor, one account
+   * at a time. An account already inactive is deactivated again and listed as banned all the same,
+   * since the report is what the caller hands to other systems.
+   *
+   * @param exceptUserId The account the request acts as, or null when it acts as nobody
+   */
+  async banUsers(
+    ids: string[],
+    exceptUserId: string | null
+  ): Promise<{ banned: BannedUser[]; skipped: SkippedBanUser[] }> {
+    if (ids.length < 1) {
+      return { banned: [], skipped: [] }
+    }
+    const elevatedGroupIds = await WIKI.models.groups.elevatedGroupIds()
+    const rows = await WIKI.db
+      .select({
+        id: usersTable.id,
+        name: usersTable.name,
+        email: usersTable.email,
+        isSystem: usersTable.isSystem,
+        isElevated:
+          elevatedGroupIds.length > 0
+            ? sql<boolean>`exists (${WIKI.db
+                .select({ userId: userGroups.userId })
+                .from(userGroups)
+                .where(
+                  and(
+                    eq(userGroups.userId, usersTable.id),
+                    inArray(userGroups.groupId, elevatedGroupIds)
+                  )
+                )})`
+            : sql<boolean>`false`
+      })
+      .from(usersTable)
+      .where(inArray(usersTable.id, uniq(ids)))
+
+    const banned: BannedUser[] = []
+    const skipped: SkippedBanUser[] = []
+    for (const row of rows) {
+      const person = { id: row.id, name: row.name, email: row.email }
+      if (row.isSystem) {
+        skipped.push({ ...person, reason: 'system' })
+      } else if (row.id === exceptUserId) {
+        skipped.push({ ...person, reason: 'self' })
+      } else if (row.isElevated) {
+        skipped.push({ ...person, reason: 'elevated' })
+      } else {
+        banned.push(person)
+      }
+    }
+
+    const bannedIds = banned.map((user) => user.id)
+    if (bannedIds.length > 0) {
+      await WIKI.db
+        .update(usersTable)
+        .set({ isActive: false, updatedAt: sql`now()` })
+        .where(inArray(usersTable.id, bannedIds))
+      // -> Login refuses an inactive account, but nothing re-checks a session it already holds
+      await WIKI.models.sessions.clearSessionsFromUsers(bannedIds)
+    }
+    return { banned, skipped }
   }
 
   /**
@@ -2380,7 +2478,7 @@ class Users {
     }
 
     // Set Session Data
-    this.updateSession(user, strategyId, req)
+    await this.updateSession(user, strategyId, req)
 
     WIKI.models.flags.authDebug(
       `User ${user.id} <${user.email}> logged in with ${user.groups.length} group(s) and ${req?.session?.permissions?.length ?? 0} permission(s), redirecting to ${redirect}`
@@ -2440,7 +2538,9 @@ class Users {
    * as soon as one is correct, and by `countTfaFailure()` once too many have not been.
    *
    * @param setup True when the token came from a required setup, in which case a correct code also
-   *              activates the secret that was generated for it
+   *              activates the secret that was generated for it. Only a login's own `tfaSetup` token
+   *              is accepted: one from the profile page (`tfaSetupProfile`) was issued to a session,
+   *              not to a password, and finishing it here would be a login without one
    * @throws `ERR_TFA_INVALID_REQUEST`, `ERR_INVALID_USER`, `ERR_INVALID_STRATEGY` or
    *         `ERR_TFA_INCORRECT_TOKEN`, plus whatever `validateToken()` raises for a token that is
    *         unknown or expired
@@ -2524,8 +2624,10 @@ class Users {
     }
 
     const { secret, tfaQRImage } = await this.startTfaSetup(user, strategyId, siteId)
+    // -> A kind of its own, not the login's `tfaSetup`: `loginTFA()` would otherwise accept it as
+    //    the second half of a login that never had a first, and sign its bearer in with no password
     const continuationToken = await this.generateToken({
-      kind: 'tfaSetup',
+      kind: 'tfaSetupProfile',
       userId,
       meta: { strategyId }
     })
@@ -2558,7 +2660,7 @@ class Users {
     }
 
     const { user, strategyId: expectedStrategyId } = await this.validateToken({
-      kind: 'tfaSetup',
+      kind: 'tfaSetupProfile',
       token: continuationToken,
       skipDelete: true
     })
@@ -2654,6 +2756,7 @@ class Users {
       user.auth[strategyId].mustChangePwd = false
       await WIKI.db.update(usersTable).set({ auth: user.auth }).where(eq(usersTable.id, user.id))
       // -> As for any other new password, except that the one being signed in here is kept
+      await this.revokeLoginTokens(user.id)
       await WIKI.models.sessions.clearSessionsFromUser(user.id, req?.session?.sessionStoreId)
 
       // -> Recorded separately from the `login` the call below writes: two things happened, and a
@@ -3072,7 +3175,8 @@ class Users {
    * confirmation and then reset their password would still not be able to sign in.
    *
    * Nobody is signed in by it: the new password is what does that, on the login screen. Everybody
-   * already signed in is signed out — a reset is how somebody takes back an account.
+   * already signed in is signed out, and every other reset link or unfinished login is revoked — a
+   * reset is how somebody takes back an account.
    *
    * @throws `ERR_INVALID_VALIDATION_TOKEN`, `ERR_EXPIRED_VALIDATION_TOKEN`, `ERR_INVALID_USER`,
    *         `ERR_INACTIVE_USER`, `ERR_INVALID_STRATEGY`, `ERR_PASSWORD_TOO_SHORT`
@@ -3111,6 +3215,7 @@ class Users {
       .update(usersTable)
       .set({ auth, isVerified: true, updatedAt: sql`now()` })
       .where(eq(usersTable.id, user.id))
+    await this.revokeLoginTokens(user.id)
     await WIKI.models.sessions.clearSessionsFromUser(user.id)
     WIKI.models.flags.authDebug(`User ${user.id} <${user.email}> reset their password`)
     await WIKI.models.auditLog.record({
@@ -3121,7 +3226,17 @@ class Users {
     })
   }
 
-  updateSession(user: any, strategyId: string, req: any): void {
+  async updateSession(user: any, strategyId: string, req: any): Promise<void> {
+    /*
+      A new session id for the signed-in session, so that no cookie issued before the login carries
+      it -- otherwise a cookie planted in the victim's browser ahead of time (session fixation) is
+      signed in along with them. The session row is kept: `regenerate` moves it to a new generation,
+      and a cookie still naming the old one is refused (`compareAndSet`).
+
+      Only the page passwords already entered carry over. The rest of what an anonymous session holds
+      -- `authFlow`, `passkeyLogin` -- is spent by the login that got here.
+    */
+    await req.session.regenerate(['unlockedPages'])
     req.session.authenticated = true
     // -> Kept for the logout, which has to ask this strategy's module where to send the browser next
     req.session.strategyId = strategyId
@@ -3211,6 +3326,17 @@ class Users {
     } else {
       throw new Error('ERR_INVALID_VALIDATION_TOKEN')
     }
+  }
+
+  /**
+   * Revoke every outstanding sign-in token of a user (`LOGIN_TOKEN_KINDS`): called wherever a password
+   * is set, next to ending the user's sessions. A token issued before the change would otherwise
+   * outlive it by up to a day, and finish a login, or a password change, for whoever held it then.
+   */
+  async revokeLoginTokens(userId: string): Promise<void> {
+    await WIKI.db
+      .delete(userKeys)
+      .where(and(eq(userKeys.userId, userId), inArray(userKeys.kind, LOGIN_TOKEN_KINDS)))
   }
 
   async destroyToken({ token }: { token: string }) {

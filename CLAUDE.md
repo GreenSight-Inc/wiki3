@@ -72,11 +72,16 @@ before working in an area — and add to it there, not here:
   `personal-access-tokens` (`config.scope`, `requestUser(req)`), `content-fixes` (Check and Fix
   Content: the fixes, the browser-driven run, one commit per run), `image-editor` (the file
   manager's image editor and resize), `maintenance` (a site's read-only / restricted mode,
-  `config.maintenance` on routes), `block-config` (an admin's per-site block defaults and locks)
+  `config.maintenance` on routes), `csp` (the Content-Security-Policy and framing headers, the nonce,
+  what features add to the policy), `block-config` (an admin's per-site block defaults and locks)
   `cli` (the management CLI, `backend/cli.ts`), `confluence-import` (Import from Confluence:
   both backup formats, who decides paths and who decides content), `dokuwiki-import` (Import from
-  DokuWiki: the data directory as the source, namespaces as folders) and `xwiki-import` (Import from
-  XWiki: the XAR as the source, spaces as folders, references keyed alike on both sides).
+  DokuWiki: the data directory as the source, namespaces as folders), `xwiki-import` (Import from
+  XWiki: the XAR as the source, spaces as folders, references keyed alike on both sides),
+  `mediawiki-import` (Import from MediaWiki: the XML dump read by offset, never whole, titles keyed
+  alike on both sides), `columns` (a page laid out in columns: MDC and AsciiDoc roles to plain
+  `<div>`s, the Visual editor's nodes, the way back from HTML) and `tools`
+  (the Tools overlay: the catalogue, lazy-loaded tools, the broken link finder).
 - **Procedures** — `.claude/skills/`: `throwaway-instance` boots, scripts and tears down a
   disposable instance.
 

@@ -47,15 +47,25 @@ Assumption: the defaults in design.md section Open Questions stand, so the chang
 
 This test runs in the dev container, because it needs Node.js 26. It is not user-run. It follows the `throwaway-instance` skill and never touches the dev instance or its database.
 
-- [ ] 6.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest`. Build the frontend with `cd frontend && npm run build`. Start with `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Verify that `curl -s -o /dev/null -w '%{http_code}' http://localhost:3010/` prints 200 after the setup finishes.
-- [ ] 6.2 Check the stored shape: read the theme of the fresh site and confirm the three keys read `ring`, empty, and 100. Then confirm an API call with `loadingAnimation` set to `nope` and one with `loadingSpeed` set to 300 each return 400.
-- [ ] 6.3 Check the permission: a token holding `manage:sites` without `manage:theme` gets 403 from `PUT /sites/<id>/theme`. A caller with `manage:theme` gets 200.
-- [ ] 6.4 Check each of the 12 presets: set the preset by API, open the Theme card, and screenshot the preview in light and dark mode. Check the header indicator and the overlay of a page save with a screenshot each. Check one fixed color and the speed 50 and 200.
-- [ ] 6.5 Check reduced motion: emulate `prefers-reduced-motion: reduce` and confirm every preset still moves and no cycle runs faster than 2s. Turn on the profile Reduce Motion setting and repeat for one preset.
-- [ ] 6.6 Check that the progress bar, a button spinner, and the admin header spinner still show the ring after a non-default preset is set.
+- [x] 6.1 Boot: copy `config.yml` to `config.test.yml` with `port: 3010`, `db.db: wikitest`, and `dataPath: ./data-test`. Create the database `wikitest`. Build the frontend with `cd frontend && npm run build`. Start with `CONFIG_FILE=config.test.yml node --no-experimental-webstorage backend` from the root. Verify that `curl -s -o /dev/null -w '%{http_code}' http://localhost:3010/` prints 200 after the setup finishes.
+- [x] 6.2 Check the stored shape: read the theme of the fresh site and confirm the three keys read `ring`, empty, and 100. Then confirm an API call with `loadingAnimation` set to `nope` and one with `loadingSpeed` set to 300 each return 400.
+- [x] 6.3 Check the permission: a token holding `manage:sites` without `manage:theme` gets 403 from `PUT /sites/<id>/theme`. A caller with `manage:theme` gets 200.
+- [x] 6.4 Check each of the 12 presets: set the preset by API, open the Theme card, and screenshot the preview in light and dark mode. Check the header indicator and the overlay of a page save with a screenshot each. Check one fixed color and the speed 50 and 200.
+- [x] 6.5 Check reduced motion: emulate `prefers-reduced-motion: reduce` and confirm every preset still moves and no cycle runs faster than 2s. Turn on the profile Reduce Motion setting and repeat for one preset.
+- [x] 6.6 Check that the progress bar, a button spinner, and the admin header spinner still show the ring after a non-default preset is set.
 - [ ] 6.7 Teardown: stop the server, drop the database `wikitest`, and delete `config.test.yml` and `data-test`. Verify with `git status --short`, which lists none of the three, and with `git ls-files config.test.yml data-test`, which prints nothing.
+
+Result on 2026-12-14: 6.1 to 6.6 passed on a throwaway instance on port 3010 with Node.js 26.15.0 and the scratch database `wikitest`. The site was a seeded site with unrelated test data from the changes 10 to 13. Nobody had changed its theme before this test.
+
+- 6.2: the anonymous bootstrap and the stored row held `ring`, an empty color, and 100. The stored row already held the three keys. The presets `nope`, the speeds 300 and 49, and the color `red` each returned 400, and the stored row stayed the same.
+- 6.3: an account with `manage:sites` and without `manage:theme` got 403. An account with `manage:theme` got 200, `radar` was stored, and the other theme keys stayed the same. The general update returned 200 with a `theme` key, because its body schema drops the key, and nothing was stored.
+- 6.4: all 12 presets showed in the card preview and in the header in light and dark mode. A held navigation showed `orbit` in the header. A real page save showed `orbit` in white in the overlay. `#E91E63` showed in the header and in the overlay. A new accent changed the automatic color. The durations at 50 and 200 were twice and half the durations at 100 for every preset. The measured period of `ring` was 1400 ms, 703 ms, and 353 ms.
+- 6.5: under `prefers-reduced-motion: reduce`, every preset at 50, 100, and 200 had no duration below 2s and kept moving. The measured period of `ring` at 200 was 1995 ms. The profile setting Reduce Motion gave `orbit` at 200 a measured period of 2000 ms.
+- 6.6: with `orbit` and a fixed color set, the progress bar stayed the plain bar. The Apply button showed the `WSpinner` ring. The admin header showed the `WSpinner` ring in the accent color.
+- No test found a defect, so no code changed.
 
 ## 7. Delivery
 
-- [ ] 7.1 Re-run group 5 on the final tree. Every check passes or is marked skipped or advisory.
+- [x] 7.1 Re-run group 5 on the final tree. Every check passes or is marked skipped or advisory.
+  Result on 2026-12-14: ts-typecheck, oxlint-backend, oxlint-frontend, frontend-build, locale-json, untracked-config, and openspec-validate passed. oxfmt-check, blocks-build, and schema-migration were skipped, because the final diff holds only Markdown files. secret-scan printed one line, the upstream locale string `tools.certificate.privateKeyHint`, which holds no key.
 - [ ] 7.2 user-run: `git push origin feat/greensight-visual`. Expected: the push succeeds. The agent prepares the command and the user runs it after every local check passes.

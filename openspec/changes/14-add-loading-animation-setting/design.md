@@ -56,11 +56,11 @@ The values live in the site theme, under the `config` JSONB column of `sites`:
 - `theme.loadingColor`: a six-digit hex color, or the empty string for automatic. Default `''`.
 - `theme.loadingSpeed`: an integer from 50 to 200, a percentage of the preset's own pace. Default 100.
 
-Reason for per site: the theme is per site, `manage:theme` is per site, and one wiki can host sites with different looks. An instance-wide switch would need a new storage place and a new permission story.
+Reason for per site: the theme is per site, `manage:theme` is per site, and one wiki can host sites with different looks. An instance-wide switch needs a new storage place and a new permission story.
 
-Reason for no migration: every reader has a default. The site store spreads the served theme over its defaults, so an absent key reads as `ring`, automatic, 100, which is today's look. The Theme screen merges the response into `defaultConfig()`, so it shows the same. The three keys reach the stored row on the first save of the Theme screen, which sends the whole patch. No reader lacks a default, so no fallback for an old format exists, because there is no old format. The two earlier theme migrations wrote the defaults into every stored site. That is the alternative. It costs one custom migration (`cd backend && npm run db-generate -- --custom --name=theme-loading-animation`, with the dev server stopped) and gives a stored row that always holds the keys. The user confirms the choice (open question).
+Reason for no migration: every reader has a default. The site store spreads the served theme over its defaults, so an absent key reads as `ring`, automatic, 100, which is today's look. The Theme screen merges the response into `defaultConfig()`, so it shows the same. The three keys reach the stored row on the first save of the Theme screen, which sends the whole patch. No reader lacks a default, so no fallback for an old format exists, because there is no old format. The two earlier theme migrations wrote the defaults into every stored site. That is the alternative. It costs one custom migration (`cd backend && npm run db-generate -- --custom --name=theme-loading-animation`, with the dev server stopped) and gives a stored row that always holds the keys. The code as built takes no migration, as section Open Questions records.
 
-The default theme blocks in `backend/models/sites.ts` (the one in `createSite` near line 312 and the one near line 871) gain the three keys, so a new site stores explicit values. The change touches no table, so the schema-migration check is skipped under the no-migration default.
+The default theme blocks in `backend/models/sites.ts` gain the three keys, so a new site stores explicit values. One block is in `createSite`, and the other is in `init` for the first site of a new installation. The change touches no table, so the schema-migration check is skipped under the no-migration default.
 
 Rollback: `git revert` of the commit. The three keys stay in the JSONB of sites that saved them. A later version ignores them, and the schema has no `additionalProperties` check on read, so nothing fails. No reverse migration is needed.
 
@@ -79,39 +79,45 @@ Fixed:
 
 ### D4. Color
 
-Automatic keeps today's colors: the header uses the accent through its `text-accent` class, and the overlay uses white. A fixed color replaces both. The component takes a `color` prop of a CSS color or empty, and sets `--sp-color` on its root. When the prop is empty, the root inherits `currentColor`, so the surrounding class decides. Today's classes stay on the two call sites, so automatic is today's look with no extra code.
+Automatic keeps today's colors. The header uses the accent through its `text-accent` class, and the overlay uses white through `text-white`. A fixed color replaces both. The component takes a `color` prop of a CSS color or empty. A non-empty prop becomes an inline `color` on the root element. An empty prop sets no inline color, so the class at the call site decides. Today's classes stay on the two call sites, so automatic is today's look with no extra code.
 
 Readability: the overlay backdrop is `bg-black/75` in light and dark mode, so a light or mid color reads there. The header color is set by the site, so a fixed color can clash with it. The preview shows both backgrounds so the administrator sees the clash before saving. No automatic contrast fix is applied (open question). Assumption: the old fork also let an administrator pick any color.
 
-Dark mode: the presets draw only with `currentColor` or `--sp-color`, and with no surface of their own, so they need no `body--dark` rule and no `.w-dark-surface` twin. The preview backdrops are fixed colors, one dark (`rgb(0 0 0 / 0.75)` over the card) and one the draft header color, so the preview does not depend on `body--dark`.
+Dark mode: every preset draws only with `currentColor` and has no surface of its own. So the presets need no `body--dark` rule and no `.w-dark-surface` twin. The preview has two backdrops. The first is a `bg-black/75` box with the animation in `text-white`, as in the overlay. The second box has the draft header color as its background and the draft accent color as its text color, as in the header. Neither backdrop depends on `body--dark`.
 
 ### D5. Speed and reduced motion
 
-Each preset sets its animations with `animation-duration: calc(var(--sp-base) * 100 / var(--sp-speed))`, where `--sp-base` is the preset's own duration as a time and `--sp-speed` is the stored number. Each preset sets its own `--sp-base`, and staggered delays use the same variable.
+The root rule of the component defines two custom properties. `--sp-base` is the length of one cycle at the speed 100, with a default of 1s. `--sp-dur` is `calc(var(--sp-base) * 100 / var(--sp-speed))`. The root gets `--sp-speed` from the `speed` prop as an inline style. A preset with another pace sets its own `--sp-base`. The presets `orbit`, `half-circle` and `hollow-dots` keep the default of 1s. Every animation of a preset uses `var(--sp-dur)` as its duration. A staggered delay is a fraction of `var(--sp-dur)`, so the speed moves the whole figure together.
 
-Reduced motion follows `WSpinner.vue`. Under `@media (prefers-reduced-motion: reduce)` and under `.body--reduce-motion`, the root sets `--sp-speed` to the value that gives a 2s cycle, which is `--sp-base * 100 / 2s`. A simpler form: the two rules set `--sp-slow: 1` and every preset uses `animation-duration: max(<computed>, 2s)` when the flag is set. The implementer picks the form that builds and reads best. The requirement is the result: no cycle faster than 2s, never frozen, regardless of the stored speed. Each rule keeps its twin, as `css/_animation.scss` requires, because CSS cannot join the media query and the class in one rule. The shadow root of a block is not involved, since the component lives in the app.
+Reduced motion follows `WSpinner.vue`. Two rules redefine `--sp-dur` as `max(calc(var(--sp-base) * 100 / var(--sp-speed)), 2s)`. The first rule is under `@media (prefers-reduced-motion: reduce)`. The second rule is under `.body--reduce-motion`, which the profile setting Reduce Motion puts on the body. The result is no cycle faster than 2s, never frozen, regardless of the stored speed. A preset whose cycle is already longer than 2s keeps its own pace. Each rule keeps its twin, as `css/_animation.scss` requires, because CSS cannot join the media query and the class in one rule. The shadow root of a block is not involved, since the component lives in the app.
 
 ### D6. Files by workspace
 
 Backend:
 
 - `backend/api/schemas/site.ts`: add `loadingAnimation` (string enum of the 12 keys), `loadingColor` (string, pattern `^(#[0-9a-fA-F]{6})?$`, max length 7), and `loadingSpeed` (integer, minimum 50, maximum 200) to the `theme` properties, each with a description.
-- `backend/models/sites.ts`: add the three defaults to both default theme blocks.
-- `backend/api/sites.ts`: no change. The route already takes the body as `Site#/properties/theme`, with `manage:theme` in `config.permissions`. The `PUT /sites/:siteId` refusal of a `theme` key stays.
+- `backend/models/sites.ts`: add the three defaults to both default theme blocks. One block is in `createSite`, which every new site goes through. The other block is in `init`, which creates the first site of a new installation.
+- `backend/api/sites.ts`: no change. The route already takes the body as `Site#/properties/theme`, with `manage:theme` in `config.permissions`. The general update `PUT /sites/:siteId` has no `theme` property in its body schema, so the validator drops a `theme` key and nothing is stored.
 - `backend/locales/en.json`: the keys of D7.
 - No new schema in `backend/api/schemas/` and no `config.scope`, because the route is an admin route.
 - No module configuration is returned, so no masking applies.
 
 Frontend:
 
-- `frontend/src/components/shared/WLoadingAnimation.vue` (new): props `preset`, `size`, `color`, `speed`. Renders one root `<span>` with one class per preset and the child elements that preset needs. Scoped styles hold the 12 presets and the reduced-motion rules. Registered in `frontend/src/components/shared/index.js` next to `WSpinner`.
-- `frontend/src/components/HeaderNav.vue`: replace the `w-spinner` inside the `syncing` transition with `w-loading-animation` fed from `siteStore.theme`. Keep the `v-show` on `commonStore.routerLoading` and the `text-accent` class.
-- `frontend/src/components/shared/WLoadingOverlay.vue`: replace the `w-spinner` with `w-loading-animation` fed from the site store. Keep `class="text-white"` for the automatic color.
+- `frontend/src/components/shared/WLoadingAnimation.vue` (new): props `preset`, `size`, `color`, and `speed`. It renders one root `<span>` with the class `w-loading-animation--<preset>`. Inside it, the root holds the number of plain `<i>` parts that the preset needs, from none for `ring` to eight for `flower`. Each part gets its index as `--i`. Scoped styles hold the 12 presets and the two reduced-motion rules. A second, plain `<script>` block exports `LOADING_PRESETS`, the list of keys in the order of the picker. The component is registered in `frontend/src/components/shared/index.js`.
+- `frontend/src/components/HeaderNav.vue`: replace the `w-spinner` inside the `syncing` transition with `w-loading-animation` of 20px, fed from `siteStore.theme`. Keep the `v-show` on `commonStore.routerLoading` and the `text-accent` class.
+- `frontend/src/components/shared/WLoadingOverlay.vue`: replace the `w-spinner` with `w-loading-animation` of 32px, fed from the site store. Keep `class="text-white"` for the automatic color.
 - `frontend/src/stores/site.js`: add the three defaults to the `theme` block.
-- `frontend/src/pages/AdminTheme.vue`: add the card, the three defaults in `defaultConfig()`, the three keys in `patchTheme` of the save, and a reset link. The save keeps using `API_CLIENT.put('sites/<id>/theme')`.
+- `frontend/src/pages/AdminTheme.vue`: add the card, the three defaults in `defaultConfig()`, and the three keys in `patchTheme` of the save. The save keeps using `API_CLIENT.put('sites/<id>/theme')`.
 - `frontend/CLAUDE.md`: add the durable facts of D8.
 
-The preset picker uses `w-select` as the code theme picker does. The speed uses `w-range`, as `AdminGeneral.vue` does. The color uses the same menu and `w-color-picker` as the theme colors, plus a "Automatic" option that sets the empty string. The preview is a block of two backdrops inside the card, fed from `state.config`. The preview key changes with the preset so the animation restarts.
+The card holds these controls:
+
+- A "Reset Defaults" button in the card header. It sets the three draft values back to `ring`, automatic, and 100.
+- The preset picker. It is a `w-select` with the options built from `LOADING_PRESETS` and the label keys, as the code theme picker does.
+- The color control. An "Automatic" button sets the empty string. A "Pick" button opens a `w-menu` with `w-color-picker`, the same pair as the theme colors.
+- The speed control. It is a `w-slider` from 50 to 200 in steps of 10, with markers and a percent label.
+- The preview. It shows the two backdrops of D4, fed from `state.config`. Each animation in the preview has a key that holds the preset, so a new pick restarts the animation.
 
 The state: the Pinia site store holds the served theme. The overlay and the header read `siteStore.theme`. Events go through no bus.
 
@@ -168,7 +174,7 @@ Under the default there is no migration. Deploy the commit. Every site reads `ri
 
 ## Open Questions
 
-- Migration or not. Default applied: none. Confirm.
+- Migration or not. Default applied: none. Confirm. Answered on 2026-12-14: no migration, as built in commit `af55cfac`. The site store and `AdminTheme.vue` `defaultConfig()` hold the defaults for a stored site without the keys. `createSite` and `init` in `backend/models/sites.ts` write the three keys into every new site.
 - Preset count. Default applied: 12. Confirm. Answered on 2026-12-08: the user confirmed 12 presets.
 - Overlay scope. Default applied: the whole overlay, so login and other overlay uses follow the setting. Confirm. Answered on 2026-12-08: the user confirmed the whole overlay and the header indicator.
 - Contrast of a fixed color. Default applied: preview only, no automatic fix. Confirm.

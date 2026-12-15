@@ -27,7 +27,7 @@ only to the requarks namespace and does not run in the fork.
   `base=` lines, or one error line and exit 1. Run it on a tag before pushing it.
 - **A release publishes one exact tag and never `latest`.** A run refuses an image tag that already
   exists, and refuses a tag whose base release is missing or not an ancestor, or whose commit is not
-  on `RELEASE_BRANCH` (set at the top of the workflow, `feat/greensight-visual`). A rebuild of a
+  on `RELEASE_BRANCH` (set at the top of the workflow, `main`). A rebuild of a
   version takes the next `N`.
 - **The build args `BUILD_BRANCH`, `BUILD_COMMIT` and `BUILD_COMMIT_DATE`** of `dev/build/Dockerfile`
   are what the workflow passes, so the Build row under Admin, System names the release. The branch

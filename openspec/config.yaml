@@ -11,7 +11,7 @@ context: |
 
   Purpose
   - wiki3 is the GreenSight fork of the Wiki.js 3 source. The remote origin is github.com/GreenSight-Inc/wiki3. The remote upstream is github.com/requarks/wiki, fetch only.
-  - The work branch is feat/greensight-visual. The base branch is scarlett.
+  - The work branch is main. The base branch is scarlett.
   - Work here changes the Wiki.js 3 code: the backend, the frontend, and the blocks. It follows the upstream conventions so that a change can go upstream later.
   - The sibling repository greensight-wiki (../greensight-wiki) holds the deployment of the GreenSight wiki: Docker Compose, Terraform, backups, and the migration from Wiki.js 2. It is a separate project with its own OpenSpec root.
   - A change here never touches the deployment, a deployed wiki, or an AWS account.
